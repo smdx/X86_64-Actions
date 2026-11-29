@@ -56,7 +56,7 @@ sed -i 's#top -n1#\/bin\/busybox top -n1#g' feeds/luci/modules/luci-base/root/us
 
 # 替换udpxy为修改版，解决组播源数据有重复数据包导致的花屏和马赛克问题
 #rm -rf feeds/packages/net/udpxy/Makefile
-#cp -f ${GITHUB_WORKSPACE}/patches/udpxy/Makefile feeds/packages/net/udpxy/
+#cp -f ${GITHUB_WORKSPACE}/patches/24.10/udpxy/Makefile feeds/packages/net/udpxy/
 # 修改 udpxy 菜单名称为大写
 #sed -i 's#_(\"udpxy\")#_(\"UDPXY\")#g' feeds/luci/applications/luci-app-udpxy/luasrc/controller/udpxy.lua
 
@@ -208,7 +208,7 @@ curl_ver=$(cat feeds/packages/net/curl/Makefile | grep -i "PKG_VERSION:=" | awk 
 [ "$(check_ver "$curl_ver" "8.12.0")" != "0" ] && {
 	echo "替换curl版本"
 	rm -rf feeds/packages/net/curl
-	cp -rf ${GITHUB_WORKSPACE}/patches/curl feeds/packages/net/curl
+	cp -rf ${GITHUB_WORKSPACE}/patches/24.10/curl feeds/packages/net/curl
 }
 
 # Lukcy大吉
@@ -278,13 +278,13 @@ export mirror=https://init.cooluc.com
 export github="github.com"
 
 # 防火墙4添加自定义nft命令支持
-patch -p1 < ${GITHUB_WORKSPACE}/patches/firewall4/100-openwrt-firewall4-add-custom-nft-command-support.patch
+patch -p1 < ${GITHUB_WORKSPACE}/patches/24.10/firewall4/100-openwrt-firewall4-add-custom-nft-command-support.patch
 
 pushd feeds/luci
 	# 防火墙4添加自定义nft命令选项卡
-	patch -p1 < ${GITHUB_WORKSPACE}/patches/firewall4/0004-luci-add-firewall-add-custom-nft-rule-support.patch
+	patch -p1 < ${GITHUB_WORKSPACE}/patches/24.10/firewall4/0004-luci-add-firewall-add-custom-nft-rule-support.patch
 	# 状态-防火墙页面去掉iptables警告，并添加nftables、iptables标签页
-	patch -p1 < ${GITHUB_WORKSPACE}/patches/firewall4/0004-luci-mod-status-firewall-disable-legacy-firewall-rul.patch
+	patch -p1 < ${GITHUB_WORKSPACE}/patches/24.10/firewall4/0004-luci-mod-status-firewall-disable-legacy-firewall-rul.patch
 popd
 
 # 补充 firewall4 luci 中文翻译
@@ -333,22 +333,22 @@ rm -rf feeds/packages/lang/node
 git clone https://$github/sbwml/feeds_packages_lang_node-prebuilt feeds/packages/lang/node -b packages-24.10
 
 # GCC Optimization level -O3
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/target-modify_for_x86_64.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/target-modify_for_x86_64.patch | patch -p1
 
 # DPDK
 merge_folder master https://github.com/sbwml/r4s_build_script package/new openwrt/patch/dpdk/dpdk openwrt/patch/dpdk/numactl
 echo "DPDK 插件拉取完成"
 
 # kselftests-bpf
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/packages-patches-24.10/kselftests-bpf/Makefile > package/devel/kselftests-bpf/Makefile
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/packages-patches-24.10/kselftests-bpf/Makefile > package/devel/kselftests-bpf/Makefile
 
 # SQM Translation
 mkdir -p feeds/packages/net/sqm-scripts/patches
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/sqm/001-help-translation.patch > feeds/packages/net/sqm-scripts/patches/001-help-translation.patch
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/sqm/001-help-translation.patch > feeds/packages/net/sqm-scripts/patches/001-help-translation.patch
 
 # opkg
 mkdir -p package/system/opkg/patches
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/opkg/900-opkg-download-disable-hsts.patch > package/system/opkg/patches/900-opkg-download-disable-hsts.patch
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/opkg/900-opkg-download-disable-hsts.patch > package/system/opkg/patches/900-opkg-download-disable-hsts.patch
 
 # Realtek driver - R8168 & R8125 & R8126 & R8152 & R8101
 rm -rf package/kernel/{r8168,r8152,r8101,r8125,r8126}
@@ -389,7 +389,7 @@ merge_folder main https://github.com/sbwml/luci-theme-argon package/new luci-app
 sed -i '/\.login-page \.login-container/,/}/ s/margin-left: 5%;/margin-left: 40%;/' package/new/luci-theme-argon/htdocs/luci-static/argon/css/cascade.css
 # 更换背景图
 rm -rf package/new/luci-theme-argon/htdocs/luci-static/argon/img/bg.webp
-cp -f ${GITHUB_WORKSPACE}/patches/theme/bg.webp package/new/luci-theme-argon/htdocs/luci-static/argon/img/
+cp -f ${GITHUB_WORKSPACE}/patches/24.10/theme/bg.webp package/new/luci-theme-argon/htdocs/luci-static/argon/img/
 echo "添加主题操作完成"
 
 # git clone https://github.com/xiaoqingfengATGH/luci-theme-infinityfreedom.git package/luci-theme-infinityfreedom

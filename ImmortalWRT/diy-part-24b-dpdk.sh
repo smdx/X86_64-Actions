@@ -62,7 +62,7 @@ sed -i 's#top -n1#\/bin\/busybox top -n1#g' feeds/luci/modules/luci-base/root/us
 
 # 替换udpxy为修改版，解决组播源数据有重复数据包导致的花屏和马赛克问题
 #rm -rf feeds/packages/net/udpxy/Makefile
-#cp -f ${GITHUB_WORKSPACE}/patches/udpxy/Makefile feeds/packages/net/udpxy/
+#cp -f ${GITHUB_WORKSPACE}/patches/24.10/udpxy/Makefile feeds/packages/net/udpxy/
 # 修改 udpxy 菜单名称为大写
 #sed -i 's#_(\"udpxy\")#_(\"UDPXY\")#g' feeds/luci/applications/luci-app-udpxy/luasrc/controller/udpxy.lua
 
@@ -190,11 +190,11 @@ curl_ver=$(cat feeds/packages/net/curl/Makefile | grep -i "PKG_VERSION:=" | awk 
 [ "$(check_ver "$curl_ver" "8.12.0")" != "0" ] && {
 	echo "替换curl版本"
 	rm -rf feeds/packages/net/curl
-	cp -rf ${GITHUB_WORKSPACE}/patches/curl feeds/packages/net/curl
+	cp -rf ${GITHUB_WORKSPACE}/patches/24.10/curl feeds/packages/net/curl
 }
 
 # apk-tools APK管理器不再校验版本号的合法性
-mkdir -p package/system/apk/patches && cp -f ${GITHUB_WORKSPACE}/patches/apk-tools/9999-hack-for-linux-pre-releases.patch package/system/apk/patches/
+mkdir -p package/system/apk/patches && cp -f ${GITHUB_WORKSPACE}/patches/24.10/apk-tools/9999-hack-for-linux-pre-releases.patch package/system/apk/patches/
 
 # Lukcy大吉
 #rm -rf feeds/kenzo/luci-app-lucky
@@ -271,13 +271,13 @@ export mirror=https://init.cooluc.com
 export github="github.com"
 
 # 防火墙4添加自定义nft命令支持
-patch -p1 < ${GITHUB_WORKSPACE}/patches/firewall4/100-openwrt-firewall4-add-custom-nft-command-support.patch
+patch -p1 < ${GITHUB_WORKSPACE}/patches/24.10/firewall4/100-openwrt-firewall4-add-custom-nft-command-support.patch
 
 pushd feeds/luci
 	# 防火墙4添加自定义nft命令选项卡
-	patch -p1 < ${GITHUB_WORKSPACE}/patches/firewall4/0004-luci-add-firewall-add-custom-nft-rule-support.patch
+	patch -p1 < ${GITHUB_WORKSPACE}/patches/24.10/firewall4/0004-luci-add-firewall-add-custom-nft-rule-support.patch
 	# 状态-防火墙页面去掉iptables警告，并添加nftables、iptables标签页
-	patch -p1 < ${GITHUB_WORKSPACE}/patches/firewall4/0004-luci-mod-status-firewall-disable-legacy-firewall-rul.patch
+	patch -p1 < ${GITHUB_WORKSPACE}/patches/24.10/firewall4/0004-luci-mod-status-firewall-disable-legacy-firewall-rul.patch
 popd
 
 # 补充 firewall4 luci 中文翻译
@@ -316,36 +316,36 @@ rm -rf feeds/packages/lang/node
 git clone https://$github/sbwml/feeds_packages_lang_node feeds/packages/lang/node -b packages-24.10
 
 ## GCC Optimization level -O3
-#curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/target-modify_for_x86_64.patch | patch -p1
+#curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/target-modify_for_x86_64.patch | patch -p1
 
 ## patch source
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0001-tools-add-upx-tools.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0002-rootfs-add-upx-compression-support.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0003-rootfs-add-r-w-permissions-for-UCI-configuration-fil.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0004-rootfs-Add-support-for-local-kmod-installation-sourc.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0005-kernel-Add-support-for-llvm-clang-compiler.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0006-build-kernel-add-out-of-tree-kernel-config.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0007-include-kernel-add-miss-config-for-linux-6.11.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0008-meson-add-platform-variable-to-cross-compilation-fil.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0009-kernel-add-legacy-cgroup-v1-memory-controller.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0010-kernel-add-PREEMPT_RT-support-for-aarch64-x86_64.patch | patch -p1
-#curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0011-tools-squashfs4-enable-zstd-compression-support.patch | patch -p1
-#curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0012-config-include-image-add-support-for-squashfs-zstd-c.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0013-include-kernel-Always-collect-module-symvers.patch | patch -p1
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/generic-24.10/0014-include-netfilter-update-kernel-config-options-for-l.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0001-tools-add-upx-tools.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0002-rootfs-add-upx-compression-support.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0003-rootfs-add-r-w-permissions-for-UCI-configuration-fil.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0004-rootfs-Add-support-for-local-kmod-installation-sourc.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0005-kernel-Add-support-for-llvm-clang-compiler.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0006-build-kernel-add-out-of-tree-kernel-config.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0007-include-kernel-add-miss-config-for-linux-6.11.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0008-meson-add-platform-variable-to-cross-compilation-fil.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0009-kernel-add-legacy-cgroup-v1-memory-controller.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0010-kernel-add-PREEMPT_RT-support-for-aarch64-x86_64.patch | patch -p1
+#curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0011-tools-squashfs4-enable-zstd-compression-support.patch | patch -p1
+#curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0012-config-include-image-add-support-for-squashfs-zstd-c.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0013-include-kernel-Always-collect-module-symvers.patch | patch -p1
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/generic-24.10/0014-include-netfilter-update-kernel-config-options-for-l.patch | patch -p1
 
 ## perf
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/openwrt-6.x/musl/990-add-typedefs-for-Elf64_Relr-and-Elf32_Relr.patch > toolchain/musl/patches/990-add-typedefs-for-Elf64_Relr-and-Elf32_Relr.patch
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/openwrt-6.x/perf/Makefile > package/devel/perf/Makefile
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/openwrt-6.x/musl/990-add-typedefs-for-Elf64_Relr-and-Elf32_Relr.patch > toolchain/musl/patches/990-add-typedefs-for-Elf64_Relr-and-Elf32_Relr.patch
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/openwrt-6.x/perf/Makefile > package/devel/perf/Makefile
 
 ## libpfring
 rm -rf feeds/packages/libs/libpfring
 mkdir -p feeds/packages/libs/libpfring/patches
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/packages-patches/libpfring/Makefile > feeds/packages/libs/libpfring/Makefile
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/packages-patches/libpfring/Makefile > feeds/packages/libs/libpfring/Makefile
 pushd feeds/packages/libs/libpfring/patches
-  curl -Os https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/packages-patches/libpfring/patches/0001-fix-cross-compiling.patch
-  curl -Os https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/packages-patches/libpfring/patches/100-fix-compilation-warning.patch
-  curl -Os https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/packages-patches/libpfring/patches/900-fix-linux-6.6.patch
+  curl -Os https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/packages-patches/libpfring/patches/0001-fix-cross-compiling.patch
+  curl -Os https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/packages-patches/libpfring/patches/100-fix-compilation-warning.patch
+  curl -Os https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/packages-patches/libpfring/patches/900-fix-linux-6.6.patch
 popd
 
 # DPDK
@@ -353,11 +353,11 @@ merge_folder master https://github.com/sbwml/r4s_build_script package/new openwr
 echo "DPDK 插件拉取完成"
 
 # kselftests-bpf
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/packages-patches/kselftests-bpf/Makefile > package/devel/kselftests-bpf/Makefile
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/packages-patches/kselftests-bpf/Makefile > package/devel/kselftests-bpf/Makefile
 
 # SQM Translation
 mkdir -p feeds/packages/net/sqm-scripts/patches
-curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/sqm/001-help-translation.patch > feeds/packages/net/sqm-scripts/patches/001-help-translation.patch
+curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/sqm/001-help-translation.patch > feeds/packages/net/sqm-scripts/patches/001-help-translation.patch
 
 # Realtek driver - R8168 & R8125 & R8126 & R8152 & R8101
 rm -rf package/kernel/{r8168,r8152,r8101,r8125,r8126}
@@ -390,14 +390,14 @@ if grep -q "^CONFIG_USE_LTO=y" .config; then
     
     # netatop
     sed -i 's/$(MAKE)/$(KERNEL_MAKE)/g' feeds/packages/admin/netatop/Makefile
-    curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/packages-patches/clang/netatop/900-fix-build-with-clang.patch > feeds/packages/admin/netatop/patches/900-fix-build-with-clang.patch
+    curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/packages-patches/clang/netatop/900-fix-build-with-clang.patch > feeds/packages/admin/netatop/patches/900-fix-build-with-clang.patch
     
     # dmx_usb_module
     rm -rf feeds/packages/libs/dmx_usb_module
     git clone https://$gitea/sbwml/feeds_packages_libs_dmx_usb_module feeds/packages/libs/dmx_usb_module
     
     # macremapper
-    curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/packages-patches/clang/macremapper/100-macremapper-fix-clang-build.patch | patch -p1
+    curl -s https://raw.githubusercontent.com/smdx/X86_64-Actions/refs/heads/main/patches/24.10/packages-patches/clang/macremapper/100-macremapper-fix-clang-build.patch | patch -p1
     # coova-chilli module
     rm -rf feeds/packages/net/coova-chilli
     git clone https://$github/sbwml/kmod_packages_net_coova-chilli feeds/packages/net/coova-chilli
@@ -477,7 +477,7 @@ merge_folder openwrt-24.10 https://github.com/sbwml/luci-theme-argon package/new
 sed -i '/\.login-page \.login-container/,/}/ s/margin-left: 5%;/margin-left: 40%;/' package/new/luci-theme-argon/htdocs/luci-static/argon/css/cascade.css
 # 更换背景图
 rm -rf package/new/luci-theme-argon/htdocs/luci-static/argon/img/bg.webp
-cp -f ${GITHUB_WORKSPACE}/patches/theme/bg.webp package/new/luci-theme-argon/htdocs/luci-static/argon/img/
+cp -f ${GITHUB_WORKSPACE}/patches/24.10/theme/bg.webp package/new/luci-theme-argon/htdocs/luci-static/argon/img/
 echo "添加主题操作完成"
 
 # git clone https://github.com/xiaoqingfengATGH/luci-theme-infinityfreedom.git package/luci-theme-infinityfreedom
