@@ -361,7 +361,7 @@ echo "插件自定义操作执行完毕"
 rm -rf feeds/kenzo/luci-app-argon-config
 rm -rf feeds/kenzo/luci-theme-argon
 rm -rf feeds/luci/themes/luci-theme-argon
-merge_folder openwrt-24.10 https://github.com/sbwml/luci-theme-argon package/new luci-app-argon-config luci-theme-argon
+merge_folder openwrt-25.12 https://github.com/sbwml/luci-theme-argon package/new luci-app-argon-config luci-theme-argon
 # argon登录框居中(4K屏)
 sed -i '/\.login-page \.login-container/,/}/ s/margin-left: 5%;/margin-left: 40%;/' package/new/luci-theme-argon/htdocs/luci-static/argon/css/cascade.css
 # 更换背景图
