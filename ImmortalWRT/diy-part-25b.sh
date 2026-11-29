@@ -283,9 +283,6 @@ git clone https://$gitea/sbwml/nft-fullcone package/new/nft-fullcone
 # IPv6 NAT
 git clone https://$github/sbwml/packages_new_nat6 package/new/nat6 -b openwrt-25.12
 
-# natflow
-git clone https://$github/sbwml/package_new_natflow package/new/natflow
-
 # Patch Luci add nft_fullcone/bcm_fullcone & shortcut-fe & natflow & ipv6-nat & custom nft command option
 pushd feeds/luci
     curl -s ${GITHUB_WORKSPACE}/patches/25.12/firewall4/luci-25.12/0001-luci-app-firewall-add-nft-fullcone-and-bcm-fullcone-.patch | patch -p1
@@ -366,7 +363,7 @@ merge_folder openwrt-25.12 https://github.com/sbwml/luci-theme-argon package/new
 sed -i '/\.login-page \.login-container/,/}/ s/margin-left: 5%;/margin-left: 40%;/' package/new/luci-theme-argon/htdocs/luci-static/argon/css/cascade.css
 # 更换背景图
 rm -rf package/new/luci-theme-argon/htdocs/luci-static/argon/img/bg.webp
-cp -f ${GITHUB_WORKSPACE}/patches/24.10/theme/bg.webp package/new/luci-theme-argon/htdocs/luci-static/argon/img/
+cp -f ${GITHUB_WORKSPACE}/patches/theme/bg.webp package/new/luci-theme-argon/htdocs/luci-static/argon/img/
 echo "添加主题操作完成"
 
 # git clone https://github.com/xiaoqingfengATGH/luci-theme-infinityfreedom.git package/luci-theme-infinityfreedom
