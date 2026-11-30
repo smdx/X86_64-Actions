@@ -17,21 +17,65 @@ if [ -n "$REPO_BRANCH" ]; then
     echo "Branch: $capitalized_branch" >> release.txt
 fi
 
-# 获取内核版本信息
-# 检查 TESTING_KERNEL 设置状态
-if grep -q '^CONFIG_TESTING_KERNEL=y' openwrt/.config; then
-    # 读取 KERNEL_TESTING_PATCHVER 的值
-    KERNEL_PATCHVER=$(grep '^KERNEL_TESTING_PATCHVER:=' openwrt/target/linux/x86/Makefile | cut -d '=' -f2 | tr -d ' ')
-else
-    # 读取 KERNEL_PATCHVER 的值
-    KERNEL_PATCHVER=$(grep '^KERNEL_PATCHVER:=' openwrt/target/linux/x86/Makefile | cut -d '=' -f2 | tr -d ' ')
+# 获取内核版本信息，兼容 24.10（include/kernel-*）和 25.12（target/linux/generic/kernel-*）
+KERNEL_MAKEFILE="openwrt/target/linux/x86/Makefile"
+KERNEL_PATCHVER=""
+
+read_make_var() {
+    local var_name="$1"
+    local makefile="$2"
+    sed -nE "s/^[[:space:]]*${var_name}[[:space:]]*:?=[[:space:]]*([^[:space:]#]+).*/\\1/p" "$makefile" | head -n1
+}
+
+if [ -f openwrt/.config ] && grep -q '^CONFIG_TESTING_KERNEL=y' openwrt/.config; then
+    KERNEL_PATCHVER=$(read_make_var KERNEL_TESTING_PATCHVER "$KERNEL_MAKEFILE")
 fi
 
-# 目标文件路径
-KERNEL_FILE="openwrt/include/kernel-${KERNEL_PATCHVER}"
-LINUX_KERNEL_HASH=$(grep "LINUX_KERNEL_HASH-${KERNEL_PATCHVER}" "$KERNEL_FILE")
-VERSION_NUMBER=$(echo $LINUX_KERNEL_HASH | cut -d '=' -f1 | awk -F'-' '{print $NF}' | tr -d ' ')
-echo "内核版本：$VERSION_NUMBER" >> release.txt
+# 测试内核版本未设置时，回退到默认内核版本
+if [ -z "$KERNEL_PATCHVER" ]; then
+    KERNEL_PATCHVER=$(read_make_var KERNEL_PATCHVER "$KERNEL_MAKEFILE")
+fi
+
+VERSION_NUMBER=""
+if [ -n "$KERNEL_PATCHVER" ]; then
+    # 不同源码分支的内核详情文件路径不同；按新路径优先、旧路径兼容的顺序查找
+    for KERNEL_FILE in \
+        "openwrt/target/linux/generic/kernel-${KERNEL_PATCHVER}" \
+        "openwrt/include/kernel-${KERNEL_PATCHVER}"; do
+        [ -r "$KERNEL_FILE" ] || continue
+
+        # 例如：LINUX_VERSION-6.12 = .118，拼接为 6.12.118
+        VERSION_SUFFIX=$(awk -v key="LINUX_VERSION-${KERNEL_PATCHVER}" '$1 == key && $2 == "=" { print $3; exit }' "$KERNEL_FILE")
+        if [ -n "$VERSION_SUFFIX" ]; then
+            case "$VERSION_SUFFIX" in
+                "${KERNEL_PATCHVER}".*) VERSION_NUMBER="$VERSION_SUFFIX" ;;
+                .*) VERSION_NUMBER="${KERNEL_PATCHVER}${VERSION_SUFFIX}" ;;
+                *) VERSION_NUMBER="${KERNEL_PATCHVER}.${VERSION_SUFFIX}" ;;
+            esac
+            break
+        fi
+
+        # 兼容直接从 LINUX_KERNEL_HASH-完整版本号 识别版本的旧格式
+        VERSION_NUMBER=$(awk -v prefix="LINUX_KERNEL_HASH-${KERNEL_PATCHVER}." '
+            $1 ~ /^LINUX_KERNEL_HASH-/ {
+                name = $1
+                sub(/^LINUX_KERNEL_HASH-/, "", name)
+                if (index(name, prefix) == 1) {
+                    print name
+                    exit
+                }
+            }
+        ' "$KERNEL_FILE")
+        [ -n "$VERSION_NUMBER" ] && break
+    done
+fi
+
+if [ -n "$VERSION_NUMBER" ]; then
+    echo "内核版本：$VERSION_NUMBER" >> release.txt
+else
+    echo "警告：无法获取内核详细版本号（KERNEL_PATCHVER=${KERNEL_PATCHVER:-未知}）" >&2
+    echo "内核版本：未知" >> release.txt
+fi
 
 # 路由登录信息
 echo "管理地址：10.0.0.1" >> release.txt
