@@ -21,7 +21,7 @@ on:
 
 # 周五早上 执行编译
 #  schedule:
-#    - cron: '0 18 * * 5'
+#    - cron: '0 20 * * 5'
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
@@ -208,7 +208,7 @@ jobs:
       id: tag
       if: env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
-        echo "release_tag=$(date +"%Y.%m.%d-%H%M")-ImmortalWrt" >> $GITHUB_OUTPUT
+        echo "release_tag=$(date +"%Y.%m.%d-%H%M")-ImmortalWrt-25" >> $GITHUB_OUTPUT
         touch release.txt
         [ $UPLOAD_COWTRANSFER = true ] && echo "🔗 [Cowtransfer](${{ steps.cowtransfer.outputs.url }})" >> release.txt
         [ $UPLOAD_WETRANSFER = true ] && echo "🔗 [WeTransfer](${{ steps.wetransfer.outputs.url }})" >> release.txt
