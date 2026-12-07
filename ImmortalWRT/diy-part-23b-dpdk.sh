@@ -151,9 +151,13 @@ sed -i 's/if not _flag and dnsmasq_noresolv == "1" then/if not _flag and dnsmasq
 echo "PassWall 插件切换完成"
 
 #Nikki Mihomo
-rm -rf feeds/small/nikki
-rm -rf feeds/small/luci-app-nikki
-merge_folder main https://github.com/nikkinikki-org/OpenWrt-nikki package/new nikki luci-app-nikki
+# rm -rf feeds/small/nikki
+# rm -rf feeds/small/luci-app-nikki
+rm -rf feeds/helloworld/mihomo-alpha
+rm -rf feeds/helloworld/mihomo-meta
+rm -rf feeds/helloworld/nikki
+rm -rf feeds/helloworld/luci-app-nikki
+merge_folder main https://github.com/nikkinikki-org/OpenWrt-nikki package/new mihomo-alpha nikki luci-app-nikki
 echo "" >> .config  # 添加一个空行(确保正确换行)
 echo "CONFIG_PACKAGE_nikki=y" >> .config
 echo "CONFIG_PACKAGE_luci-app-nikki=y" >> .config
