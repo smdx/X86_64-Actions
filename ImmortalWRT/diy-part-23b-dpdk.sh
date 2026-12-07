@@ -211,10 +211,13 @@ curl_ver=$(cat feeds/packages/net/curl/Makefile | grep -i "PKG_VERSION:=" | awk 
 	cp -rf ${GITHUB_WORKSPACE}/patches/24.10/curl feeds/packages/net/curl
 }
 
-# Lukcy大吉
+# Lukcy大吉 (kenzo rm命令行注释即使用kenzo feeds仓库源)
 #rm -rf feeds/kenzo/luci-app-lucky
-#git clone https://github.com/sirpdboy/luci-app-lucky package/lucky-packages
+#merge_folder main https://github.com/sirpdboy/luci-app-lucky package/new lucky luci-app-lucky
+#merge_folder main https://github.com/AspirantH/luci-app-lucky package/new lucky luci-app-lucky
 ### git clone https://github.com/gdy666/luci-app-lucky.git package/lucky-packages
+echo "CONFIG_PACKAGE_luci-app-lucky=y" >> .config
+echo "Lukcy 插件操作完成"
 
 # 移动 WOL 到 “网络” 子菜单
 sed -i 's/services/network/g' feeds/luci/applications/luci-app-wol/root/usr/share/luci/menu.d/luci-app-wol.json

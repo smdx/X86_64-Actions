@@ -188,10 +188,13 @@ echo "Nikki Mihomo 插件操作完成"
 #echo "ppp 插件切换完成"
 
 
-# Lukcy大吉
+# Lukcy大吉 (kenzo rm命令行注释即使用kenzo feeds仓库源)
 #rm -rf feeds/kenzo/luci-app-lucky
-#git clone https://github.com/sirpdboy/luci-app-lucky package/lucky-packages
+#merge_folder main https://github.com/sirpdboy/luci-app-lucky package/new lucky luci-app-lucky
+#merge_folder main https://github.com/AspirantH/luci-app-lucky package/new lucky luci-app-lucky
 ### git clone https://github.com/gdy666/luci-app-lucky.git package/lucky-packages
+echo "CONFIG_PACKAGE_luci-app-lucky=y" >> .config
+echo "Lukcy 插件操作完成"
 
 # 移动 WOL 到 “网络” 子菜单
 sed -i 's/services/network/g' feeds/luci/applications/luci-app-wol/root/usr/share/luci/menu.d/luci-app-wol.json
