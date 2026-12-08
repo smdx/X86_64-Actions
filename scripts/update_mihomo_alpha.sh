@@ -27,25 +27,54 @@ if [ ! -f "$MIHOMO_MK" ]; then
 fi
 
 API_URL="https://api.github.com/repos/MetaCubeX/mihomo/commits/Alpha"
+REPO_URL="https://github.com/MetaCubeX/mihomo.git"
 AUTH_HEADER=()
 if [ -n "${GITHUB_TOKEN:-}" ]; then
   AUTH_HEADER=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
 fi
 
-echo "正在获取 MetaCubeX/mihomo Alpha 分支最新提交..."
-COMMIT_JSON="$(curl -fsSL "${AUTH_HEADER[@]}" -H "Accept: application/vnd.github+json" "$API_URL")"
+fetch_commit_json() {
+  local attempt=1 max_attempts=3 sleep_sec=2
+  while [ "$attempt" -le "$max_attempts" ]; do
+    if curl -fsSL --retry 2 --retry-delay 2 \
+      "${AUTH_HEADER[@]}" \
+      -H "Accept: application/vnd.github+json" \
+      -H "X-GitHub-Api-Version: 2022-11-28" \
+      -A "openwrt-mihomo-updater" \
+      "$API_URL"; then
+      return 0
+    fi
+    attempt=$((attempt + 1))
+    sleep "$sleep_sec"
+    sleep_sec=$((sleep_sec * 2))
+  done
+  return 1
+}
 
-FULL_SHA="$(printf '%s' "$COMMIT_JSON" | grep -m1 '"sha":' | sed -E 's/.*"sha": "([0-9a-f]{40})".*/\1/')"
+echo "正在获取 MetaCubeX/mihomo Alpha 分支最新提交..."
+FULL_SHA=""
+COMMIT_DATE_RAW=""
+
+if COMMIT_JSON="$(fetch_commit_json 2>/dev/null)"; then
+  FULL_SHA="$(printf '%s' "$COMMIT_JSON" | grep -m1 '"sha":' | sed -E 's/.*"sha": "([0-9a-f]{40})".*/\1/')"
+  COMMIT_DATE_RAW="$(printf '%s' "$COMMIT_JSON" | grep -m1 '"date":' | sed -E 's/.*"date": "([^"]+)".*/\1/')"
+else
+  echo "提示：GitHub API 请求受限或失败，尝试通过 git ls-remote 回退获取..." >&2
+  FULL_SHA="$(git ls-remote "$REPO_URL" "refs/heads/Alpha" | awk '{print $1}' | head -n1 || true)"
+fi
+
 SHORT_SHA="${FULL_SHA:0:7}"
 
-# 提取提交日期（UTC）并格式化为 YYYY.MM.DD
-COMMIT_DATE_RAW="$(printf '%s' "$COMMIT_JSON" | grep -m1 '"date":' | sed -E 's/.*"date": "([^"]+)".*/\1/')"
-if date -u -d "$COMMIT_DATE_RAW" "+%Y.%m.%d" >/dev/null 2>&1; then
-  PKG_VER="$(date -u -d "$COMMIT_DATE_RAW" "+%Y.%m.%d")"
+# 提取提交日期（UTC）并格式化为 YYYY.MM.DD；若走回退未拿到 commit 日期，则使用当前 UTC 日期
+if [ -n "$COMMIT_DATE_RAW" ]; then
+  if date -u -d "$COMMIT_DATE_RAW" "+%Y.%m.%d" >/dev/null 2>&1; then
+    PKG_VER="$(date -u -d "$COMMIT_DATE_RAW" "+%Y.%m.%d")"
+  else
+    CLEAN_TS="$(printf '%s' "$COMMIT_DATE_RAW" | sed -E 's/Z$/+0000/')"
+    PKG_VER="$(date -jf "%Y-%m-%dT%H:%M:%S%z" "$CLEAN_TS" "+%Y.%m.%d")"
+  fi
 else
-  # macOS / BSD date 兼容回退
-  CLEAN_TS="$(printf '%s' "$COMMIT_DATE_RAW" | sed -E 's/Z$/+0000/')"
-  PKG_VER="$(date -jf "%Y-%m-%dT%H:%M:%S%z" "$CLEAN_TS" "+%Y.%m.%d")"
+  PKG_VER="$(date -u "+%Y.%m.%d")"
 fi
 
 PKG_BUILD_VER="alpha-${SHORT_SHA}"
