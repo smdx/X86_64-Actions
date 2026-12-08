@@ -3,12 +3,23 @@ set -euo pipefail
 
 ARCH="amd64"
 
-# 如果通过环境变量传入 TARGET_FILES，就用它；否则用默认值
-if [ -z "${TARGET_FILES:-}" ]; then
-  TARGET_FILES="${GITHUB_WORKSPACE}/ImmortalWRT/files"
+# 优先级：1. 手动传入的 TARGET_FILES -> 2. 工作流环境变量 FILES -> 3. 自动探测
+if [ -n "${TARGET_FILES:-}" ]; then
+  DEST_FILES="${TARGET_FILES}"
+elif [ -n "${FILES:-}" ]; then
+  DEST_FILES="${FILES}"
+elif [ -d "${GITHUB_WORKSPACE:-.}/Lean" ]; then
+  DEST_FILES="${GITHUB_WORKSPACE:-.}/Lean/files"
+else
+  DEST_FILES="${GITHUB_WORKSPACE:-.}/ImmortalWRT/files"
 fi
 
-TARGET_BIN="${TARGET_FILES}/usr/bin"
+# 如果是相对路径（例如 env 中的 "ImmortalWRT/files"），补全为绝对路径防止切换目录后找错位置
+if [[ "${DEST_FILES}" != /* ]]; then
+  DEST_FILES="${GITHUB_WORKSPACE:-$(pwd)}/${DEST_FILES}"
+fi
+
+TARGET_BIN="${DEST_FILES}/usr/bin"
 TARGET_FILE="${TARGET_BIN}/AdGuardHome"
 
 # 确保 parent 目录存在
@@ -20,7 +31,7 @@ if [ -e "${TARGET_FILE}" ]; then
   rm -rf "${TARGET_FILE}"
 fi
 
-echo "目标 files 目录: ${TARGET_FILES}"
+echo "目标 files 目录: ${DEST_FILES}"
 
 AGH_CORE_URL="https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/AdGuardHome_linux_${ARCH}.tar.gz"
 echo "AdGuardHome 下载地址: ${AGH_CORE_URL}"
@@ -29,7 +40,7 @@ tmpdir="$(mktemp -d)"
 trap 'rm -rf "${tmpdir}"' EXIT
 
 echo "正在下载到临时文件..."
-if ! curl -fsSL -o "${tmpdir}/agh.tar.gz" "${AGH_CORE_URL}"; then
+if ! curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 180 -o "${tmpdir}/agh.tar.gz" "${AGH_CORE_URL}"; then
   echo "错误：下载 AdGuardHome 压缩包失败"
   exit 1
 fi

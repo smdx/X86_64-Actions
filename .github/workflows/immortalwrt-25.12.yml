@@ -42,6 +42,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     defaults:
       run:
         shell: bash
@@ -100,12 +102,12 @@ jobs:
     - name: Install feeds
       run: cd openwrt && ./scripts/feeds install -a
 
-    - name: Download AdGuardHome Core
+    - name: AdGuardHome、Nikki Data Pre-download Packaging
       run: |
-        export TARGET_FILES="${{ env.FILES }}"
-        chmod +x "${GITHUB_WORKSPACE}/scripts/preset-adguard-core.sh"
+        chmod +x ${GITHUB_WORKSPACE}/scripts/*.sh
+        "${GITHUB_WORKSPACE}/scripts/Preset-Nikki-GeoX.sh"
         "${GITHUB_WORKSPACE}/scripts/preset-adguard-core.sh"
-        echo "AdGuard Home 插件核心下载完成"
+        echo "AdGuardHome、Nikki 插件核心、GeoX下载完成"
     
     - name: Load custom configuration
       run: |
@@ -118,6 +120,7 @@ jobs:
         chmod -R 755 files
         chmod 600 files/etc/config/ttyd
         chmod -R 700 files/etc/AdGuardHome
+        chmod -R 644 files/etc/nikki/run/*.{dat,mmdb}
         patch -p1 < "${GITHUB_WORKSPACE}/patches/sysctl.patch"
         $GITHUB_WORKSPACE/$DIY_P2_SH
         $GITHUB_WORKSPACE/scripts/custom.sh
