@@ -175,6 +175,7 @@ merge_folder main https://github.com/nikkinikki-org/OpenWrt-nikki package/new mi
 echo "" >> .config  # 添加一个空行(确保正确换行)
 echo "CONFIG_PACKAGE_nikki=y" >> .config
 echo "CONFIG_PACKAGE_luci-app-nikki=y" >> .config
+bash "${GITHUB_WORKSPACE}/scripts/update_mihomo_alpha.sh"  #Update mihomo-alpha to latest Alpha commit
 echo "Nikki Mihomo 插件操作完成"
 
 #Nikki-rs Mihomo
