@@ -104,7 +104,7 @@ jobs:
 
     - name: AdGuardHome、Nikki Data Pre-download Packaging
       run: |
-        chmod +x "${GITHUB_WORKSPACE}/scripts/*.sh"
+        chmod +x ${GITHUB_WORKSPACE}/scripts/*.sh
         "${GITHUB_WORKSPACE}/scripts/preset-Nikki-GeoX.sh"
         "${GITHUB_WORKSPACE}/scripts/preset-adguard-core.sh"
         echo "AdGuardHome、Nikki 插件核心、GeoX下载完成"
