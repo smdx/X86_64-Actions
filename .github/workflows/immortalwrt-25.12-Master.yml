@@ -159,22 +159,20 @@ jobs:
         make defconfig
         mkdir -p "$CCACHE_DIR"
 
-    - name: Restore toolchain and host tools cache
+    - name: Restore compatible toolchain and host tools cache
       id: cache-toolchain
       if: env.CACHE_ENABLED == 'true'
       continue-on-error: true
       uses: actions/cache/restore@v5
       with:
+        # Do not cache build_dir: unpacked source trees can survive extraction and cause patch collisions.
         path: |
           /workdir/openwrt/staging_dir/host
           /workdir/openwrt/staging_dir/hostpkg
           /workdir/openwrt/staging_dir/toolchain-*
-          /workdir/openwrt/build_dir/host
-          /workdir/openwrt/build_dir/hostpkg
-          /workdir/openwrt/build_dir/toolchain-*
-        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'ImmortalWRT/**', 'scripts/**') }}-${{ github.run_id }}
+        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-v2-${{ hashFiles('openwrt/.config', 'openwrt/Makefile', 'openwrt/rules.mk', 'openwrt/include/**', 'openwrt/toolchain/**', 'openwrt/tools/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-${{ github.run_id }}
         restore-keys: |
-          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'ImmortalWRT/**', 'scripts/**') }}-
+          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-v2-${{ hashFiles('openwrt/.config', 'openwrt/Makefile', 'openwrt/rules.mk', 'openwrt/include/**', 'openwrt/toolchain/**', 'openwrt/tools/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-
 
     - name: Restore ccache
       id: cache-ccache
@@ -235,7 +233,7 @@ jobs:
         echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> "$GITHUB_ENV"
 
     - name: Save toolchain and host tools cache
-      if: always() && env.CACHE_ENABLED == 'true'
+      if: success() && env.CACHE_ENABLED == 'true'
       continue-on-error: true
       uses: actions/cache/save@v5
       with:
@@ -243,9 +241,6 @@ jobs:
           /workdir/openwrt/staging_dir/host
           /workdir/openwrt/staging_dir/hostpkg
           /workdir/openwrt/staging_dir/toolchain-*
-          /workdir/openwrt/build_dir/host
-          /workdir/openwrt/build_dir/hostpkg
-          /workdir/openwrt/build_dir/toolchain-*
         key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
 
     - name: Save ccache
