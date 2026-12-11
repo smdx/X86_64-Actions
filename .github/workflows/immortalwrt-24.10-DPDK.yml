@@ -8,7 +8,12 @@
 # Description: Build OpenWrt using GitHub Actions
 #
 
-name: Build immortalwrt_24.10-DPDK
+name: Build immortalwrt_24.10-DPDK(Cache)
+
+concurrency:
+  # 同一工作流串行运行，避免同时保存或清理同一组缓存。
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 on:
   repository_dispatch:
@@ -18,14 +23,22 @@ on:
         description: 'SSH connection to Actions'
         required: false
         default: 'false'
+      use_cache:
+        description: '开启缓存；关闭后跳过缓存进行全新编译'
+        required: false
+        type: boolean
+        default: true
 
-# 周一早上6点 执行编译
+  # 周一早上执行编译
   schedule:
-    - cron: '0 22 * * 0'
+    - cron: '0 20 * * 0'
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
   REPO_BRANCH: openwrt-24.10
+  CACHE_NAMESPACE: immortalwrt-24
+  # 手动触发由 inputs.use_cache 控制；定时及外部触发默认使用缓存。
+  CACHE_ENABLED: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache }}
   DEVICE_NAME: ImmortalWRT-x86
   FILES: ImmortalWRT/files
   FEEDS_CONF: ImmortalWRT/feeds.conf.default
@@ -38,16 +51,20 @@ env:
   UPLOAD_WETRANSFER: false
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
+  CCACHE_DIR: /workdir/openwrt/.ccache
+  CCACHE_BASEDIR: /workdir/openwrt
+  CCACHE_NOHASHDIR: 'true'
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: write
     defaults:
       run:
         shell: bash
-        
+
     steps:
     - name: Checkout
       uses: actions/checkout@main
@@ -55,7 +72,7 @@ jobs:
     - name: Setup variables
       run: |
         sudo timedatectl set-timezone "$TZ"
-        echo "status=success" >> ${GITHUB_OUTPUT}
+        echo "status=success" >> "$GITHUB_OUTPUT"
 
     - name: Show system
       run: |
@@ -64,7 +81,7 @@ jobs:
         echo -e "已知CPU型号(降序): 7763，8370C，8272CL，8171M，E5-2673\n"
         echo "--------------------------CPU信息--------------------------"
         echo "CPU物理数量：$(cat /proc/cpuinfo | grep "physical id" | sort | uniq | wc -l)"
-        echo -e "CPU核心信息：$(cat /proc/cpuinfo | grep name | cut -f2 -d: | uniq -c) \n"
+        echo -e "CPU核心信息：$(cat /proc/cpuinfo | grep name | cut -f2 -d: | uniq -c | wc -l)"
         echo "--------------------------内存信息--------------------------"
         echo "已安装内存详细信息："
         echo -e "$(sudo lshw -short -C memory | grep GiB) \n"
@@ -85,16 +102,17 @@ jobs:
     - name: Clone source code
       working-directory: /workdir
       run: |
-        df -hT $PWD
-        git clone $REPO_URL -b $REPO_BRANCH openwrt
-        ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
+        df -hT "$PWD"
+        git clone "$REPO_URL" -b "$REPO_BRANCH" openwrt
+        ln -sf /workdir/openwrt "$GITHUB_WORKSPACE/openwrt"
+        mkdir -p /workdir/openwrt/dl /workdir/openwrt/.ccache
 
     - name: Load custom feeds
       run: |
-        [ -e $FEEDS_CONF ] && mv $FEEDS_CONF openwrt/feeds.conf.default
-        chmod +x $DIY_P1_SH
+        [ -e "$FEEDS_CONF" ] && mv "$FEEDS_CONF" openwrt/feeds.conf.default
+        chmod +x "$DIY_P1_SH"
         cd openwrt
-        $GITHUB_WORKSPACE/$DIY_P1_SH
+        "$GITHUB_WORKSPACE/$DIY_P1_SH"
 
     - name: Update feeds
       run: cd openwrt && ./scripts/feeds update -a
@@ -104,31 +122,70 @@ jobs:
 
     - name: AdGuardHome、Nikki Data Pre-download Packaging
       run: |
-        chmod +x ${GITHUB_WORKSPACE}/scripts/*.sh
+        chmod +x "${GITHUB_WORKSPACE}"/scripts/*.sh
         "${GITHUB_WORKSPACE}/scripts/Preset-Nikki-GeoX.sh"
         "${GITHUB_WORKSPACE}/scripts/preset-adguard-core.sh"
         echo "AdGuardHome、Nikki 插件核心、GeoX下载完成"
-    
+
     - name: Load custom configuration
       run: |
-        #[ -e files ] && mv files openwrt/files
-        [ -e $FILES ] && mv $FILES openwrt/files
-        [ -e $CONFIG_FILE ] && mv $CONFIG_FILE openwrt/.config
-        chmod +x $GITHUB_WORKSPACE/scripts/*.sh
-        chmod +x $DIY_P2_SH
+        [ -e "$FILES" ] && mv "$FILES" openwrt/files
+        [ -e "$CONFIG_FILE" ] && mv "$CONFIG_FILE" openwrt/.config
+        chmod +x "$GITHUB_WORKSPACE"/scripts/*.sh
+        chmod +x "$DIY_P2_SH"
         cd openwrt
         chmod -R 755 files
         chmod 600 files/etc/config/ttyd
         chmod -R 700 files/etc/AdGuardHome
         chmod -R 644 files/etc/nikki/run/*.{dat,mmdb}
         patch -p1 < "${GITHUB_WORKSPACE}/patches/sysctl.patch"
-        $GITHUB_WORKSPACE/$DIY_P2_SH
-        $GITHUB_WORKSPACE/scripts/custom.sh
-        $GITHUB_WORKSPACE/scripts/PKG_Version_Get.sh
+        "$GITHUB_WORKSPACE/$DIY_P2_SH"
+        "$GITHUB_WORKSPACE/scripts/custom.sh"
+        "$GITHUB_WORKSPACE/scripts/PKG_Version_Get.sh"
+
+    - name: Prepare .config
+      run: |
+        cd openwrt
+        make defconfig
+
+        if [ "$CACHE_ENABLED" = "true" ]; then
+          grep -q '^CONFIG_CCACHE=y$' .config || echo 'CONFIG_CCACHE=y' >> .config
+        else
+          sed -i '/^CONFIG_CCACHE=/d' .config
+          echo 'CONFIG_CCACHE=n' >> .config
+        fi
+
+        make defconfig
+        mkdir -p "$CCACHE_DIR"
+
+    - name: Restore toolchain and host tools cache
+      id: cache-toolchain
+      if: env.CACHE_ENABLED == 'true'
+      continue-on-error: true
+      uses: actions/cache/restore@v5
+      with:
+        path: |
+          /workdir/openwrt/staging_dir/host
+          /workdir/openwrt/staging_dir/hostpkg
+          /workdir/openwrt/staging_dir/toolchain-*
+        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-
+
+    - name: Restore ccache
+      id: cache-ccache
+      if: env.CACHE_ENABLED == 'true'
+      continue-on-error: true
+      uses: actions/cache/restore@v5
+      with:
+        path: /workdir/openwrt/.ccache
+        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-${{ github.run_id }}
+        restore-keys: |
+          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-
 
     - name: SSH connection to Actions
       uses: P3TERX/ssh2actions@v1.0.0
-      if: (github.event.inputs.ssh == 'true' && github.event.inputs.ssh  != 'false') || contains(github.event.action, 'ssh')
+      if: (github.event.inputs.ssh == 'true' && github.event.inputs.ssh != 'false') || contains(github.event.action, 'ssh')
       env:
         TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -137,8 +194,7 @@ jobs:
       id: package
       run: |
         cd openwrt
-        make defconfig
-        make download -j8
+        make download -j8 || make download -j1 V=s
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
 
@@ -148,12 +204,50 @@ jobs:
         EXTRA_CFLAGS: "-Wno-error=maybe-uninitialized"
       run: |
         cd openwrt
+        if [ "$CACHE_ENABLED" = "true" ]; then
+          ccache -M 3G
+          ccache -o compression=true
+          ccache -o compression_level=1
+          ccache -o compiler_check=content
+          ccache -o sloppiness=file_stat_matches,include_file_ctime,include_file_mtime,time_macros,pch_defines
+          ccache -z
+          echo "===== ccache before compile ====="
+          ccache -s || true
+        else
+          echo "缓存已关闭：本次不恢复或保存缓存。"
+        fi
+
         echo -e "$(nproc) thread compile"
         make -j$(nproc) || make -j1 || make -j1 V=s
-        echo "status=success" >> $GITHUB_OUTPUT
+
+        if [ "$CACHE_ENABLED" = "true" ]; then
+          echo "===== ccache after compile ====="
+          ccache -s || true
+        fi
+
+        echo "status=success" >> "$GITHUB_OUTPUT"
         grep '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' > DEVICE_NAME
-        [ -s DEVICE_NAME ] && echo "DEVICE_NAME=_$(cat DEVICE_NAME)" >> $GITHUB_ENV
-        echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
+        [ -s DEVICE_NAME ] && echo "DEVICE_NAME=_$(cat DEVICE_NAME)" >> "$GITHUB_ENV"
+        echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> "$GITHUB_ENV"
+
+    - name: Save toolchain and host tools cache
+      if: success() && env.CACHE_ENABLED == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        path: |
+          /workdir/openwrt/staging_dir/host
+          /workdir/openwrt/staging_dir/hostpkg
+          /workdir/openwrt/staging_dir/toolchain-*
+        key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
+
+    - name: Save ccache
+      if: success() && env.CACHE_ENABLED == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        path: /workdir/openwrt/.ccache
+        key: ${{ steps.cache-ccache.outputs.cache-primary-key }}
 
     - name: Check space usage
       if: (!cancelled())
@@ -177,8 +271,8 @@ jobs:
         find -name "*kernel.bin*" | xargs -i mv -f {} packages
         find -name "*generic.manifest*" | xargs -i mv -f {} packages
         find -name "*rootfs.img.gz*" | xargs -i rm -f {}
-        echo "FIRMWARE=$PWD" >> $GITHUB_ENV
-        echo "status=success" >> $GITHUB_OUTPUT
+        echo "FIRMWARE=$PWD" >> "$GITHUB_ENV"
+        echo "status=success" >> "$GITHUB_OUTPUT"
 
     - name: Upload firmware directory
       uses: actions/upload-artifact@main
@@ -192,29 +286,29 @@ jobs:
       if: steps.organize.outputs.status == 'success' && env.UPLOAD_COWTRANSFER == 'true' && !cancelled()
       run: |
         curl -fsSL git.io/file-transfer | sh
-        ./transfer cow --block 2621440 -s -p 64 --no-progress ${FIRMWARE} 2>&1 | tee cowtransfer.log
+        ./transfer cow --block 2621440 -s -p 64 --no-progress "${FIRMWARE}" 2>&1 | tee cowtransfer.log
         echo "::warning file=cowtransfer.com::$(cat cowtransfer.log | grep https)"
-        echo "url=$(cat cowtransfer.log | grep https | cut -f3 -d" ")" >> $GITHUB_OUTPUT
+        echo "url=$(cat cowtransfer.log | grep https | cut -f3 -d" ")" >> "$GITHUB_OUTPUT"
 
     - name: Upload firmware to WeTransfer
       id: wetransfer
       if: steps.organize.outputs.status == 'success' && env.UPLOAD_WETRANSFER == 'true' && !cancelled()
       run: |
         curl -fsSL git.io/file-transfer | sh
-        ./transfer wet -s -p 16 --no-progress ${FIRMWARE} 2>&1 | tee wetransfer.log
+        ./transfer wet -s -p 16 --no-progress "${FIRMWARE}" 2>&1 | tee wetransfer.log
         echo "::warning file=wetransfer.com::$(cat wetransfer.log | grep https)"
-        echo "url=$(cat wetransfer.log | grep https | cut -f3 -d" ")" >> $GITHUB_OUTPUT
+        echo "url=$(cat wetransfer.log | grep https | cut -f3 -d" ")" >> "$GITHUB_OUTPUT"
 
     - name: Generate release tag
       id: tag
       if: env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
-        echo "release_tag=$(date +"%Y.%m.%d-%H%M")-ImmortalWrt-24-DPDK" >> $GITHUB_OUTPUT
+        echo "release_tag=$(date +"%Y.%m.%d-%H%M")-ImmortalWrt-24-DPDK" >> "$GITHUB_OUTPUT"
         touch release.txt
-        [ $UPLOAD_COWTRANSFER = true ] && echo "🔗 [Cowtransfer](${{ steps.cowtransfer.outputs.url }})" >> release.txt
-        [ $UPLOAD_WETRANSFER = true ] && echo "🔗 [WeTransfer](${{ steps.wetransfer.outputs.url }})" >> release.txt
-        $GITHUB_WORKSPACE/scripts/Information.sh
-        echo "status=success" >> $GITHUB_OUTPUT
+        [ "$UPLOAD_COWTRANSFER" = true ] && echo "🔗 [Cowtransfer](${{ steps.cowtransfer.outputs.url }})" >> release.txt
+        [ "$UPLOAD_WETRANSFER" = true ] && echo "🔗 [WeTransfer](${{ steps.wetransfer.outputs.url }})" >> release.txt
+        "$GITHUB_WORKSPACE/scripts/Information.sh"
+        echo "status=success" >> "$GITHUB_OUTPUT"
 
     - name: Upload firmware to release
       uses: softprops/action-gh-release@v3.0.2
@@ -225,14 +319,86 @@ jobs:
         tag_name: ${{ steps.tag.outputs.release_tag }}
         body_path: release.txt
         files: ${{ env.FIRMWARE }}/*
-        
+
+    - name: Keep only the latest cache for each category
+      # 仅在整条工作流编译及缓存保存全部成功、且启用了缓存时才执行清理，防止失败时误删可用缓存
+      if: success() && env.CACHE_ENABLED == 'true'
+      # 清理失败（如 API 限流）不影响整体构建状态
+      continue-on-error: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # 当前工作流及架构的统一缓存前缀，用于隔离不同分支/版本的缓存
+        CACHE_PREFIX: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}
+        # 记录本次构建生成或命中的主缓存键，清理时强制跳过以避免误删
+        KEEP_TOOLCHAIN_KEY: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
+        KEEP_CCACHE_KEY: ${{ steps.cache-ccache.outputs.cache-primary-key }}
+      run: |
+        # 严格模式：遇错退出、未定义变量报错、管道任一环节失败即整体失败
+        set -euo pipefail
+        # 创建临时文件存放所有缓存的元数据，并注册退出清理钩子防止残留
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        page=1
+
+        # 分页拉取仓库内所有 GitHub Actions 缓存记录（每页上限 100 条）
+        while true; do
+          response="$(curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&page=$page")"
+          # 仅提取 id、key、created_at 三个关键字段逐行追加到临时文件
+          printf '%s' "$response" | jq -c '.actions_caches[]? | {id, key, created_at}' >> "$tmp"
+          count="$(printf '%s' "$response" | jq '.actions_caches | length')"
+          # 返回条目不足 100 条说明已到最后一页，结束分页循环
+          [ "$count" -lt 100 ] && break
+          page=$((page + 1))
+        done
+
+        # 封装按分类清理旧缓存的函数
+        # 参数说明：$1=缓存分类名，$2=必须保留的主缓存键，$3=额外保留的历史缓存份数（默认 1 份）
+        delete_old_caches() {
+          local category="$1"
+          local keep_key="$2"
+          local keep_count="${3:-1}"
+          local prefix="${CACHE_PREFIX}-${category}-"
+          local ids
+
+          ids="$(jq -s -r \
+            --arg prefix "$prefix" \
+            --arg keep_key "$keep_key" \
+            --argjson keep_count "$keep_count" '
+              [.[] | select(.key | startswith($prefix))]
+              | sort_by(.created_at)
+              | reverse
+              | map(select(.key != $keep_key))
+              | .[$keep_count:]
+              | .[].id
+            ' "$tmp")"
+
+          if [ -z "$ids" ]; then
+            echo "[${category}] No old caches to delete."
+            return 0
+          fi
+
+          while IFS= read -r cache_id; do
+            [ -n "$cache_id" ] || continue
+            echo "[${category}] Deleting old cache id: $cache_id"
+            curl -fsS -X DELETE \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches/$cache_id" || true
+          done <<< "$ids"
+        }
+
+        delete_old_caches "toolchain" "$KEEP_TOOLCHAIN_KEY" 1
+        delete_old_caches "ccache" "$KEEP_CCACHE_KEY" 1
+
     - name: Delete releases and workflows runs
       uses: ophub/delete-releases-workflows@main
       with:
         delete_releases: true
-        releases_keep_latest: 10
+        releases_keep_latest: 5
         delete_tags: true
         delete_workflows: true
         workflows_keep_day: 60
         gh_token: ${{ secrets.GITHUB_TOKEN }}
-        
