@@ -195,7 +195,22 @@ jobs:
       id: package
       run: |
         cd openwrt
-        make download -j8 || make download -j1 V=s
+        mkdir -p dl
+        for attempt in 1 2 3; do
+          if [ "$attempt" -eq 3 ]; then
+            if make download -j1 V=s; then
+              break
+            fi
+            echo "Error: make download failed after $attempt attempts" >&2
+            exit 1
+          fi
+          if make download -j"$(nproc)"; then
+            break
+          fi
+          echo "::warning::make download failed (attempt $attempt/3); removing incomplete files before retry."
+          find dl -type f -size -1024c -print -delete
+          sleep $((attempt * 5))
+        done
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
 
@@ -243,7 +258,7 @@ jobs:
         key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
 
     - name: Save ccache
-      if: always() && env.CACHE_ENABLED == 'true'
+      if: success() && env.CACHE_ENABLED == 'true'
       continue-on-error: true
       uses: actions/cache/save@v5
       with:
