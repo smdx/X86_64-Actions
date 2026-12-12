@@ -51,27 +51,60 @@ fetch_commit_json() {
   return 1
 }
 
+format_commit_date() {
+  python3 - "$1" <<'PY'
+import sys
+from datetime import datetime, timezone
+
+value = sys.argv[1]
+if value.endswith("Z"):
+    value = value[:-1] + "+00:00"
+
+parsed = datetime.fromisoformat(value)
+if parsed.tzinfo is None:
+    raise ValueError("commit timestamp must include a timezone")
+
+print(parsed.astimezone(timezone.utc).strftime("%Y.%m.%d"))
+PY
+}
+
 echo "正在获取 MetaCubeX/mihomo Alpha 分支最新提交..."
 FULL_SHA=""
 COMMIT_DATE_RAW=""
 
-if COMMIT_JSON="$(fetch_commit_json 2>/dev/null)"; then
-  FULL_SHA="$(printf '%s' "$COMMIT_JSON" | grep -m1 '"sha":' | sed -E 's/.*"sha": "([0-9a-f]{40})".*/\1/')"
-  COMMIT_DATE_RAW="$(printf '%s' "$COMMIT_JSON" | grep -m1 '"date":' | sed -E 's/.*"date": "([^"]+)".*/\1/')"
+if COMMIT_JSON="$(fetch_commit_json 2>/dev/null)" &&
+  COMMIT_INFO="$(printf '%s' "$COMMIT_JSON" | python3 -c '
+import json
+import re
+import sys
+
+try:
+    commit = json.load(sys.stdin)
+    sha = commit["sha"]
+    date = commit["commit"]["author"]["date"]
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("invalid commit SHA")
+    if not isinstance(date, str):
+        raise ValueError("invalid commit date")
+    print(sha)
+    print(date)
+except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+    sys.exit(1)
+' 2>/dev/null)"; then
+  FULL_SHA="${COMMIT_INFO%%$'\n'*}"
+  COMMIT_DATE_RAW="${COMMIT_INFO#*$'\n'}"
 else
-  echo "提示：GitHub API 请求受限或失败，尝试通过 git ls-remote 回退获取..." >&2
-  FULL_SHA="$(git ls-remote "$REPO_URL" "refs/heads/Alpha" | awk '{print $1}' | head -n1 || true)"
+  echo "提示：GitHub API 请求或响应解析失败，尝试通过 git ls-remote 回退获取..." >&2
+  FULL_SHA="$(git ls-remote "$REPO_URL" "refs/heads/Alpha" | awk 'NR == 1 {print $1}')"
 fi
 
 SHORT_SHA="${FULL_SHA:0:7}"
 
-# 提取提交日期（UTC）并格式化为 YYYY.MM.DD；若走回退未拿到 commit 日期，则使用当前 UTC 日期
+# 提交日期统一按 UTC 格式化；回退获取 SHA 时没有提交日期则使用当前 UTC 日期
 if [ -n "$COMMIT_DATE_RAW" ]; then
-  if date -u -d "$COMMIT_DATE_RAW" "+%Y.%m.%d" >/dev/null 2>&1; then
-    PKG_VER="$(date -u -d "$COMMIT_DATE_RAW" "+%Y.%m.%d")"
-  else
-    CLEAN_TS="$(printf '%s' "$COMMIT_DATE_RAW" | sed -E 's/Z$/+0000/')"
-    PKG_VER="$(date -jf "%Y-%m-%dT%H:%M:%S%z" "$CLEAN_TS" "+%Y.%m.%d")"
+  if ! PKG_VER="$(format_commit_date "$COMMIT_DATE_RAW")"; then
+    echo "错误：无法解析提交日期：$COMMIT_DATE_RAW" >&2
+    exit 1
   fi
 else
   PKG_VER="$(date -u "+%Y.%m.%d")"
