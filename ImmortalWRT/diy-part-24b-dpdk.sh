@@ -244,6 +244,7 @@ sed -i 's/services/network/g' feeds/luci/applications/luci-app-wol/root/usr/shar
 merge_folder main https://github.com/timsaya/openwrt-bandix package/new openwrt-bandix
 merge_folder main https://github.com/timsaya/luci-app-bandix package/new luci-app-bandix
 sed -i 's/network/status/g' package/new/luci-app-bandix/root/usr/share/luci/menu.d/luci-app-bandix.json
+sed -i 's/null/0.12.12/g' package/new/openwrt-bandix/Makefile  #仓库actions多次把版本号改为null
 echo "" >> .config  # 添加一个空行(确保正确换行)
 echo "CONFIG_PACKAGE_bandix=y" >> .config
 echo "CONFIG_PACKAGE_luci-app-bandix=y" >> .config
