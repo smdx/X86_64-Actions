@@ -31,7 +31,7 @@ on:
 
   # 周一早上执行编译
   schedule:
-    - cron: '0 20 * * 0'
+    - cron: '17 20 * * 0'
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
@@ -81,7 +81,7 @@ jobs:
         echo -e "已知CPU型号(降序): 7763，8370C，8272CL，8171M，E5-2673\n"
         echo "--------------------------CPU信息--------------------------"
         echo "CPU物理数量：$(cat /proc/cpuinfo | grep "physical id" | sort | uniq | wc -l)"
-        echo -e "CPU核心信息：$(cat /proc/cpuinfo | grep name | cut -f2 -d: | uniq -c | wc -l)"
+        echo -e "CPU核心信息：$(cat /proc/cpuinfo | grep name | cut -f2 -d: | uniq -c) \n"
         echo "--------------------------内存信息--------------------------"
         echo "已安装内存详细信息："
         echo -e "$(sudo lshw -short -C memory | grep GiB) \n"
@@ -120,7 +120,9 @@ jobs:
     - name: Install feeds
       run: cd openwrt && ./scripts/feeds install -a
 
-    - name: AdGuardHome、Nikki Data Pre-download Packaging
+    - name: Extended Data Pre-Download Packaging
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         chmod +x "${GITHUB_WORKSPACE}"/scripts/*.sh
         "${GITHUB_WORKSPACE}/scripts/Preset-Nikki-GeoX.sh"
@@ -128,6 +130,8 @@ jobs:
         echo "AdGuardHome、Nikki 插件核心、GeoX下载完成"
 
     - name: Load custom configuration
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         [ -e "$FILES" ] && mv "$FILES" openwrt/files
         [ -e "$CONFIG_FILE" ] && mv "$CONFIG_FILE" openwrt/.config
@@ -171,6 +175,21 @@ jobs:
         key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-${{ github.run_id }}
         restore-keys: |
           ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-
+          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-
+
+    - name: Verify restored toolchain cache
+      id: verify-toolchain
+      if: env.CACHE_ENABLED == 'true'
+      run: |
+        set -e
+        if [ -d /workdir/openwrt/staging_dir/host/bin ] && ls -d /workdir/openwrt/staging_dir/toolchain-*/bin >/dev/null 2>&1; then
+          echo "toolchain_valid=true" >> "$GITHUB_OUTPUT"
+          echo "✅ 工具链缓存目录校验通过"
+        else
+          echo "toolchain_valid=false" >> "$GITHUB_OUTPUT"
+          echo "⚠️ 未命中或工具链缓存目录不完整，清理残留并按冷工具链构建"
+          rm -rf /workdir/openwrt/staging_dir/host /workdir/openwrt/staging_dir/hostpkg /workdir/openwrt/staging_dir/toolchain-*
+        fi
 
     - name: Restore ccache
       id: cache-ccache
@@ -182,6 +201,21 @@ jobs:
         key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-${{ github.run_id }}
         restore-keys: |
           ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-
+
+    - name: Verify restored ccache
+      id: verify-ccache
+      if: env.CACHE_ENABLED == 'true'
+      run: |
+        set -e
+        if [ -d "$CCACHE_DIR" ] && ccache -s >/dev/null 2>&1; then
+          echo "ccache_valid=true" >> "$GITHUB_OUTPUT"
+          echo "✅ ccache 目录校验通过"
+        else
+          echo "ccache_valid=false" >> "$GITHUB_OUTPUT"
+          echo "⚠️ ccache 目录异常，重建干净缓存目录"
+          rm -rf "$CCACHE_DIR"
+          mkdir -p "$CCACHE_DIR"
+        fi
 
     - name: SSH connection to Actions
       uses: P3TERX/ssh2actions@v1.0.0
@@ -231,6 +265,7 @@ jobs:
         echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> "$GITHUB_ENV"
 
     - name: Save toolchain and host tools cache
+      id: save-toolchain
       if: success() && env.CACHE_ENABLED == 'true'
       continue-on-error: true
       uses: actions/cache/save@v5
@@ -242,6 +277,7 @@ jobs:
         key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
 
     - name: Save ccache
+      id: save-ccache
       if: success() && env.CACHE_ENABLED == 'true'
       continue-on-error: true
       uses: actions/cache/save@v5
@@ -271,6 +307,8 @@ jobs:
         find -name "*kernel.bin*" | xargs -i mv -f {} packages
         find -name "*generic.manifest*" | xargs -i mv -f {} packages
         find -name "*rootfs.img.gz*" | xargs -i rm -f {}
+        find -name "*x86_64.tar.zst*" | xargs -i rm -f {}
+        find -name "*targz-rootfs.tar.gz*" | xargs -i rm -f {}
         echo "FIRMWARE=$PWD" >> "$GITHUB_ENV"
         echo "status=success" >> "$GITHUB_OUTPUT"
 
@@ -321,8 +359,12 @@ jobs:
         files: ${{ env.FIRMWARE }}/*
 
     - name: Keep only the latest cache for each category
-      # 仅在整条工作流编译及缓存保存全部成功、且启用了缓存时才执行清理，防止失败时误删可用缓存
-      if: success() && env.CACHE_ENABLED == 'true'
+      # 仅在整条工作流成功、启用了缓存，且两个缓存保存步骤均未失败时才执行清理，防止失败时误删可用缓存
+      if: >
+        success() &&
+        env.CACHE_ENABLED == 'true' &&
+        steps.save-toolchain.outcome != 'failure' &&
+        steps.save-ccache.outcome != 'failure'
       # 清理失败（如 API 限流）不影响整体构建状态
       continue-on-error: true
       env:
@@ -355,7 +397,7 @@ jobs:
         done
 
         # 封装按分类清理旧缓存的函数
-        # 参数说明：$1=缓存分类名，$2=必须保留的主缓存键，$3=额外保留的历史缓存份数（默认 1 份）
+        # 参数说明：$1=缓存分类名，$2=必须保留的主缓存键，$3=额外保留的历史缓存份数(末尾KEEP KEY设定1 = 当前1份+历史最新1份= 2 份)
         delete_old_caches() {
           local category="$1"
           local keep_key="$2"
@@ -400,5 +442,5 @@ jobs:
         releases_keep_latest: 5
         delete_tags: true
         delete_workflows: true
-        workflows_keep_day: 60
+        workflows_keep_day: 30
         gh_token: ${{ secrets.GITHUB_TOKEN }}
