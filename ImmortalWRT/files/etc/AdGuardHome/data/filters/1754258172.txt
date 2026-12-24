@@ -147,6 +147,7 @@
 @@||*.mydrivers.com^$important
 @@||v1.pinimg.com^$important
 @@||i.pinimg.com^$important
+@@||cloud.wisualarm.com^
 @@||x.com^
 @@||twitter.com^
 @@||twimg.com^$image,video
