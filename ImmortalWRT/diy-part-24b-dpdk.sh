@@ -156,8 +156,8 @@ sed -i 's/if not _flag and dnsmasq_noresolv == "1" then/if not _flag and dnsmasq
 # git clone --depth=1 https://github.com/xiaorouji/openwrt-passwall2 package/luci-app-passwall2
 # ------------------------------------------------------------
 # sing-box-1.12.0 with_ech error fix
-sed -i '/config SING_BOX_WITH_ECH/,+3d' feeds/small/sing-box/Makefile
-sed -i '/CONFIG_SING_BOX_WITH_ECH/d' feeds/small/sing-box/Makefile
+# sed -i '/config SING_BOX_WITH_ECH/,+3d' feeds/small/sing-box/Makefile
+# sed -i '/CONFIG_SING_BOX_WITH_ECH/d' feeds/small/sing-box/Makefile
 echo "PassWall 插件切换完成"
 
 #Nikki Mihomo
