@@ -144,10 +144,10 @@ echo "SmartDNS 插件切换完成"
 # ------------------PassWall 科学上网--------------------------
 # 移除 openwrt feeds 自带的app
 rm -rf feeds/luci/applications/luci-app-passwall
-# rm -rf feeds/small/luci-app-passwall
-# rm -rf feeds/small/luci-app-passwall2
-rm -rf feeds/helloworld/luci-app-passwall
-rm -rf feeds/helloworld/luci-app-passwall2
+rm -rf feeds/small/luci-app-passwall
+rm -rf feeds/small/luci-app-passwall2
+# rm -rf feeds/helloworld/luci-app-passwall
+# rm -rf feeds/helloworld/luci-app-passwall2
 merge_folder main https://github.com/Openwrt-Passwall/openwrt-passwall package/new luci-app-passwall
 merge_folder main https://github.com/Openwrt-Passwall/openwrt-passwall2 package/new luci-app-passwall2
 # 修改源码DHCP缓存重置操作
@@ -165,12 +165,12 @@ sed -i 's/if not _flag and dnsmasq_noresolv == "1" then/if not _flag and dnsmasq
 echo "PassWall 插件切换完成"
 
 #Nikki Mihomo
-# rm -rf feeds/small/nikki
-# rm -rf feeds/small/luci-app-nikki
-rm -rf feeds/helloworld/mihomo-alpha
-rm -rf feeds/helloworld/mihomo-meta
-rm -rf feeds/helloworld/nikki
-rm -rf feeds/helloworld/luci-app-nikki
+rm -rf feeds/small/nikki
+rm -rf feeds/small/luci-app-nikki
+# rm -rf feeds/helloworld/mihomo-alpha
+# rm -rf feeds/helloworld/mihomo-meta
+# rm -rf feeds/helloworld/nikki
+# rm -rf feeds/helloworld/luci-app-nikki
 merge_folder main https://github.com/nikkinikki-org/OpenWrt-nikki package/new mihomo-alpha nikki luci-app-nikki
 echo "" >> .config  # 添加一个空行(确保正确换行)
 echo "CONFIG_PACKAGE_nikki=y" >> .config
