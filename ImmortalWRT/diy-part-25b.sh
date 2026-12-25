@@ -190,8 +190,8 @@ if grep -Eq "^[[:space:]]*sed[[:space:]]+-i[[:space:]]+'2isrc-git small https://
   cd "${GITHUB_WORKSPACE:-.}/openwrt"
   mkdir -p "feeds/small/shadowsocksr-libev/patches"
   cat >> "feeds/small/shadowsocksr-libev/patches/107-fix-signal-handler.patch" <<'EOF'
---- a/src/server/check.c
-+++ b/src/server/check.c
+--- a/server/check.c
++++ b/server/check.c
 @@ -24,2 +24,3 @@
 -static void alarm_func()
 +static void alarm_func(int signo)
