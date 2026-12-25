@@ -181,6 +181,32 @@ echo "Nikki Mihomo 插件操作完成"
 # echo "CONFIG_PACKAGE_luci-app-nikki-rs=y" >> .config
 # echo "Nikki-rs Mihomo 插件操作完成"
 
+# Fixed gcc15 build failure of shadowsocksr-libev plugin in the small repo.
+diy_p1_sh="${GITHUB_WORKSPACE:-.}/${DIY_P1_SH:?DIY_P1_SH 未设置}"
+src_dir="${GITHUB_WORKSPACE:-.}/openwrt/feeds/small/shadowsocksr-libev/src"
+check_c="${src_dir}/server/check.c"
+patch_file="${RUNNER_TEMP:-/tmp}/shadowsocksr-fix-signal.patch"
+
+if grep -Eq "^[[:space:]]*sed[[:space:]]+-i[[:space:]]+'2isrc-git small https://github\.com/kenzok8/small'[[:space:]]+feeds\.conf\.default([[:space:]]|$)" "$diy_p1_sh"; then
+  cat > "$patch_file" <<'PATCH'
+--- a/server/check.c
++++ b/server/check.c
+@@ -24,2 +24,3 @@
+-static void alarm_func()
++static void alarm_func(int signo)
+ {
++    (void)signo;
+PATCH
+
+  if grep -Fq 'static void alarm_func(int signo)' "$check_c"; then
+    echo "shadowsocksr signal handler 已修复，跳过"
+  else
+    patch --forward -p1 -d "$src_dir" < "$patch_file"
+  fi
+else
+  echo "跳过：${DIY_P1_SH} 中对应 sed 行已注释或不存在"
+fi
+
 # ppp - 2.5.0
 #rm -rf package/network/services/ppp
 #git clone https://github.com/sbwml/package_network_services_ppp package/network/services/ppp
