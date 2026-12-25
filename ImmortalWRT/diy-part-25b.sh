@@ -186,10 +186,13 @@ echo "Nikki Mihomo 插件操作完成"
 # echo "Nikki-rs Mihomo 插件操作完成"
 
 # Fix small repository shadowsocksr-libev check.c failed to build.
-if grep -Eq "^[[:space:]]*sed[[:space:]]+-i[[:space:]]+'2isrc-git small https://github\.com/kenzok8/small'[[:space:]]+feeds\.conf\.default([[:space:]]|$)" "${GITHUB_WORKSPACE:-.}/ImmortalWRT/diy-part-25a.sh"; then
-  cd "${GITHUB_WORKSPACE:-.}/openwrt"
-  mkdir -p "feeds/small/shadowsocksr-libev/patches"
-  cat >> "feeds/small/shadowsocksr-libev/patches/107-fix-signal-handler.patch" <<'EOF'
+diy_p1_sh="${GITHUB_WORKSPACE:-.}/${DIY_P1_SH:?DIY_P1_SH 未设置}"
+src_dir="${GITHUB_WORKSPACE:-.}/openwrt/feeds/small/shadowsocksr-libev/src"
+check_c="${src_dir}/server/check.c"
+patch_file="${RUNNER_TEMP:-/tmp}/shadowsocksr-fix-signal.patch"
+
+if grep -Eq "^[[:space:]]*sed[[:space:]]+-i[[:space:]]+'2isrc-git small https://github\.com/kenzok8/small'[[:space:]]+feeds\.conf\.default([[:space:]]|$)" "$diy_p1_sh"; then
+  cat > "$patch_file" <<'PATCH'
 --- a/server/check.c
 +++ b/server/check.c
 @@ -24,2 +24,3 @@
@@ -197,9 +200,15 @@ if grep -Eq "^[[:space:]]*sed[[:space:]]+-i[[:space:]]+'2isrc-git small https://
 +static void alarm_func(int signo)
  {
 +    (void)signo;
-EOF
+PATCH
+
+  if grep -Fq 'static void alarm_func(int signo)' "$check_c"; then
+    echo "shadowsocksr signal handler 已修复，跳过"
+  else
+    patch --forward -p1 -d "$src_dir" < "$patch_file"
+  fi
 else
-  echo "跳过：diy-part-25a.sh 中对应 sed 行已注释或不存在"
+  echo "跳过：${DIY_P1_SH} 中对应 sed 行已注释或不存在"
 fi
 
 # ppp - 2.5.0
