@@ -181,6 +181,23 @@ echo "Nikki Mihomo 插件操作完成"
 # echo "CONFIG_PACKAGE_luci-app-nikki-rs=y" >> .config
 # echo "Nikki-rs Mihomo 插件操作完成"
 
+# Fix small repository shadowsocksr-libev check.c failed to build.
+if grep -Eq "^[[:space:]]*sed[[:space:]]+-i[[:space:]]+'2isrc-git small https://github\.com/kenzok8/small'[[:space:]]+feeds\.conf\.default([[:space:]]|$)" "${GITHUB_WORKSPACE:-.}/ImmortalWRT/diy-part-25a.sh"; then
+  cd "${GITHUB_WORKSPACE:-.}/openwrt"
+  mkdir -p "feeds/small/shadowsocksr-libev/patches"
+  cat >> "feeds/small/shadowsocksr-libev/patches/107-fix-signal-handler.patch" <<'EOF'
+--- a/src/server/check.c
++++ b/src/server/check.c
+@@ -24,2 +24,3 @@
+-static void alarm_func()
++static void alarm_func(int signo)
+ {
++    (void)signo;
+EOF
+else
+  echo "跳过：diy-part-25a.sh 中对应 sed 行已注释或不存在"
+fi
+
 # ppp - 2.5.0
 #rm -rf package/network/services/ppp
 #git clone https://github.com/sbwml/package_network_services_ppp package/network/services/ppp
