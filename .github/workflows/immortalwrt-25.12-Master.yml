@@ -32,7 +32,7 @@ on:
 
   # 周五早上执行编译
   schedule:
-    - cron: '38 19 * * 4'
+    - cron: '07 18 * * 4'
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
