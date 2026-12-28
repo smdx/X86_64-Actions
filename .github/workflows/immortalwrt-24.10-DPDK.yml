@@ -162,6 +162,17 @@ jobs:
         make defconfig
         mkdir -p "$CCACHE_DIR"
 
+    - name: Get host cache fingerprint
+      id: host-fingerprint
+      run: |
+        set -euo pipefail
+        os=$(. /etc/os-release; echo "$ID-$VERSION_ID")
+        libc=$(dpkg-query -W -f='${Version}' libc6)
+        gcc=$(gcc -dumpfullversion -dumpversion)
+        ld=$(ld --version | sed -n '1s/.* //p')
+        image="${ImageVersion:-unknown}"
+        echo "value=${os}-image${image}-libc${libc}-gcc${gcc}-ld${ld}" >> "$GITHUB_OUTPUT"
+        
     - name: Restore toolchain and host tools cache
       id: cache-toolchain
       if: env.CACHE_ENABLED == 'true'
@@ -172,10 +183,10 @@ jobs:
           /workdir/openwrt/staging_dir/host
           /workdir/openwrt/staging_dir/hostpkg
           /workdir/openwrt/staging_dir/toolchain-*
-        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-${{ github.run_id }}
+        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ steps.host-fingerprint.outputs.value }}-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-${{ github.run_id }}
         restore-keys: |
-          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-
-          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-
+          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ steps.host-fingerprint.outputs.value }}-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-
+          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ steps.host-fingerprint.outputs.value }}-
 
     - name: Verify restored toolchain cache
       id: verify-toolchain
@@ -198,9 +209,9 @@ jobs:
       uses: actions/cache/restore@v5
       with:
         path: /workdir/openwrt/.ccache
-        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-${{ github.run_id }}
+        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-${{ steps.host-fingerprint.outputs.value }}-${{ github.run_id }}
         restore-keys: |
-          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-
+          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-${{ steps.host-fingerprint.outputs.value }}-
 
     - name: Verify restored ccache
       id: verify-ccache
