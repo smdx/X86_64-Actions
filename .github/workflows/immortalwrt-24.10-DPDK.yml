@@ -7,6 +7,15 @@
 # https://github.com/P3TERX/Actions-OpenWrt
 # Description: Build OpenWrt using GitHub Actions
 #
+# 缓存策略（v2）：
+# 1) toolchain 缓存 = staging_dir/host + staging_dir/toolchain-* + build_dir 下的 stamp 标记文件。
+#    key 为确定性 key（宿主镜像指纹 + 工具链相关源码/配置内容哈希），只做精确命中，绝不做前缀回退，
+#    避免不同源码/不同宿主镜像之间的工具链混用（例如 glibc 宿主对象与 musl 目标库混链）。
+# 2) 命中后源码 mtime 已统一归一化，OpenWrt 判定 tools/toolchain 未过期，直接跳过重编。
+# 3) 未命中时先单独构建 tools + toolchain 并立即保存缓存，后续业务包编译失败也不会丢失工具链进度。
+# 4) 配置哈希 = 基础配置文件内容 + .config 中工具链/系统相关派生符号，不受 feed 包自定义选项影响。
+# 5) ccache 用环境变量配置、按宿主指纹隔离、保留 1 代；保存前先清理旧缓存，仓库缓存总量控制在 10GB 内。
+# 6) 如需强制刷新工具链缓存：提升 CACHE_SCHEMA（如 v2 -> v3）或手动删除对应缓存。
 
 name: Build immortalwrt_24.10-DPDK(Cache)
 
@@ -37,6 +46,8 @@ env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
   REPO_BRANCH: openwrt-24.10
   CACHE_NAMESPACE: immortalwrt-24
+  # 缓存格式版本，手工升级可强制丢弃旧缓存
+  CACHE_SCHEMA: v2
   # 手动触发由 inputs.use_cache 控制；定时及外部触发默认使用缓存。
   CACHE_ENABLED: ${{ github.event_name != 'workflow_dispatch' || inputs.use_cache }}
   DEVICE_NAME: ImmortalWRT-x86
@@ -51,9 +62,15 @@ env:
   UPLOAD_WETRANSFER: false
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
+  # ccache 配置全部走环境变量，OpenWrt 构建阶段统一使用自建 ccache 4.10
   CCACHE_DIR: /workdir/openwrt/.ccache
   CCACHE_BASEDIR: /workdir/openwrt
   CCACHE_NOHASHDIR: 'true'
+  CCACHE_MAXSIZE: '3G'
+  CCACHE_COMPRESS: 'true'
+  CCACHE_COMPRESSLEVEL: '1'
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: time_macros,pch_defines
 
 jobs:
   build:
@@ -99,6 +116,19 @@ jobs:
     - name: Install LLVM
       uses: sbwml/actions@install-llvm
 
+    # 校验宿主机 LLVM 工具齐全，确保 CONFIG_BPF_TOOLCHAIN_HOST 可用（不编译 tools/llvm-bpf）
+    - name: Verify host LLVM tools for eBPF
+      run: |
+        set -e
+        for t in clang llc llvm-dis opt llvm-strip; do
+          if ! command -v "$t" >/dev/null 2>&1; then
+            echo "❌ /opt/clang/bin 缺少 $t，无法使用 CONFIG_BPF_TOOLCHAIN_HOST"
+            ls -la /opt/clang/bin || true
+            exit 1
+          fi
+        done
+        clang --version | head -n 1
+        echo "✅ 宿主机 LLVM 工具齐全，将使用 BPF_TOOLCHAIN_HOST（不编译 tools/llvm-bpf）"
     - name: Clone source code
       working-directory: /workdir
       run: |
@@ -134,7 +164,10 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         [ -e "$FILES" ] && mv "$FILES" openwrt/files
-        [ -e "$CONFIG_FILE" ] && mv "$CONFIG_FILE" openwrt/.config
+        if [ -e "$CONFIG_FILE" ]; then
+          echo "base_cfg_sha256=$(sha256sum "$GITHUB_WORKSPACE/$CONFIG_FILE" | awk '{print $1}')" >> "$GITHUB_ENV"
+          mv "$CONFIG_FILE" openwrt/.config
+        fi
         chmod +x "$GITHUB_WORKSPACE"/scripts/*.sh
         chmod +x "$DIY_P2_SH"
         cd openwrt
@@ -146,6 +179,18 @@ jobs:
         "$GITHUB_WORKSPACE/$DIY_P2_SH"
         "$GITHUB_WORKSPACE/scripts/custom.sh"
         "$GITHUB_WORKSPACE/scripts/PKG_Version_Get.sh"
+
+    - name: Normalize source timestamps
+      run: |
+        set -euo pipefail
+        # 将所有源码文件 mtime 固定为 2000-01-01：
+        # - OpenWrt 的 .prepared_<md5> 哈希戳只取「路径 + mtime」，固定 mtime 后跨运行生成同名 stamp
+        # - timestamp.pl 对比源码目录 mtime 与缓存 stamp，命中缓存时判定未过期，真正跳过重编
+        cd /workdir/openwrt
+        find . \
+          \( -path ./.git -o -path ./dl -o -path ./.ccache -o -path ./build_dir -o -path ./staging_dir -o -path ./tmp \) -prune -o \
+          -type f -exec touch -d '2000-01-01 00:00:00 UTC' {} +
+        echo "✅ 源码时间戳已归一化"
 
     - name: Prepare .config
       run: |
@@ -162,17 +207,68 @@ jobs:
         make defconfig
         mkdir -p "$CCACHE_DIR"
 
-    - name: Get host cache fingerprint
-      id: host-fingerprint
+    - name: Compute cache fingerprints and keys
+      id: cache-keys
+      if: env.CACHE_ENABLED == 'true'
       run: |
         set -euo pipefail
-        os=$(. /etc/os-release; echo "$ID-$VERSION_ID")
-        libc=$(dpkg-query -W -f='${Version}' libc6)
-        gcc=$(gcc -dumpfullversion -dumpversion)
-        ld=$(ld --version | sed -n '1s/.* //p')
+
+        # 1) GitHub runner 宿主环境指纹：镜像 / glibc / gcc / ld / make 任一变化，宿主编译产物即不可复用
+        os=$(. /etc/os-release; echo "${ID:-unknown}-${VERSION_ID:-unknown}")
+        libc=$(dpkg-query -W -f='${Version}' libc6 2>/dev/null || echo unknown)
+        gcc_v=$(gcc -dumpfullversion -dumpversion 2>/dev/null || echo unknown)
+        ld_v=$(ld --version 2>/dev/null | sed -n '1s/.* //p')
+        make_v=$(make --version 2>/dev/null | sed -n '1s/.* //p')
         image="${ImageVersion:-unknown}"
-        echo "value=${os}-image${image}-libc${libc}-gcc${gcc}-ld${ld}" >> "$GITHUB_OUTPUT"
-        
+        host_fp=$(printf '%s' "${os}-image${image}-libc${libc}-gcc${gcc_v}-ld${ld_v}-make${make_v}" \
+                  | tr -c 'A-Za-z0-9._-' '-' | cut -c1-140)
+
+        # 2) 工具链相关输入的内容哈希（DIY 补丁应用之后的源码树，文件路径稳定且按内容计算）
+        cd /workdir/openwrt
+        hash_paths() {
+          local p
+          local paths=()
+          for p in "$@"; do
+            if [ -e "$p" ]; then
+              paths+=("$p")
+            fi
+          done
+          if [ "${#paths[@]}" -eq 0 ]; then
+            return 0
+          fi
+          find "${paths[@]}" -type f -print0 | LC_ALL=C sort -z | \
+            xargs -0 -r sha256sum | sha256sum | awk '{print $1}'
+        }
+        tree_hash=$(hash_paths \
+          toolchain tools include \
+          rules.mk Makefile Config.in \
+          scripts/rstrip.sh scripts/ipkg-build scripts/ipkg-remove scripts/ipkg-make-index.sh \
+          scripts/patch-specs.sh scripts/config.guess scripts/config.sub \
+          target/Makefile target/linux/Makefile target/linux/generic target/linux/x86)
+
+        # 3) 配置哈希 = 基础配置文件内容 + 系统/工具链相关派生符号（忽略 feed 包自定义子选项，避免无谓失效）
+        cfg_hash=$(
+          {
+            printf 'base-config:%s\n' "${base_cfg_sha256:-none}"
+            grep -E '^(# )?CONFIG_(TOOLCHAIN|LIBC|MUSL|GCC|BINUTILS|USE_MUSL|USE_GLIBC|USE_LLVM|USE_MOLD|USE_APK|USE_RUST|RUST|BINDGEN|CBINDGEN|CORROSION|SCCACHE|APK|ARCH|TARGET_(x86|ARCH|OPTIMIZATION|BOARD|SUBTARGET|SUFFIX)|KERNEL_|TESTING_KERNEL|DEVEL|CCACHE|DEBUG|REPRODUCIBLE|SSP|FORTIFY|PIE|RELRO|MOLD|LLVM|BPF_TOOLCHAIN|EXTERNAL_TOOLCHAIN|NATIVE_TOOLCHAIN|INSTALL_GCC|EXTRA_GCC|EXTRA_BINUTILS|EXTRA_TARGET_ARCH|SOFT_FLOAT|HAS_FPU|MIPS64|CPU_TYPE|OPTIMIZE_FOR_CPU|BUILD_ALL_HOST_TOOLS|GMP|MPFR|MPC|ISL|DISABLE_|ALL_|AUTOREMOVE|SDK|USE_STRIP|NO_STRIP|USE_SSTRIP)' .config || true
+          } | LC_ALL=C sort | sha256sum | awk '{print $1}'
+        )
+
+        combined=$(printf '%s\n%s\n' "$tree_hash" "$cfg_hash" | sha256sum | awk '{print $1}')
+        arch="${RUNNER_ARCH:-$(uname -m)}"
+        base="${CACHE_NAMESPACE}-${REPO_BRANCH}-${arch}"
+
+        {
+          echo "host_fp=${host_fp}"
+          echo "toolchain_key=${base}-toolchain-${CACHE_SCHEMA}-${host_fp}-${combined:0:24}"
+          echo "toolchain_prefix=${base}-toolchain-"
+          echo "ccache_prefix=${base}-ccache-${CACHE_SCHEMA}-${host_fp}-"
+          echo "ccache_key=${base}-ccache-${CACHE_SCHEMA}-${host_fp}-${GITHUB_RUN_ID}"
+          echo "ccache_cleanup_prefix=${base}-ccache-"
+        } >> "$GITHUB_OUTPUT"
+        echo "host_fp=${host_fp}"
+        echo "toolchain_key=${base}-toolchain-${CACHE_SCHEMA}-${host_fp}-${combined:0:24}"
+
     - name: Restore toolchain and host tools cache
       id: cache-toolchain
       if: env.CACHE_ENABLED == 'true'
@@ -181,25 +277,61 @@ jobs:
       with:
         path: |
           /workdir/openwrt/staging_dir/host
-          /workdir/openwrt/staging_dir/hostpkg
           /workdir/openwrt/staging_dir/toolchain-*
-        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ steps.host-fingerprint.outputs.value }}-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-${{ github.run_id }}
-        restore-keys: |
-          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ steps.host-fingerprint.outputs.value }}-${{ hashFiles('openwrt/.config', 'openwrt/include/**', 'openwrt/toolchain/**', 'ImmortalWRT/**', 'scripts/**', 'patches/**') }}-
-          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-toolchain-${{ steps.host-fingerprint.outputs.value }}-
+          /workdir/openwrt/.toolchain-stamps
+        # 确定性 key + 仅精确命中，不做 restore-keys 前缀回退
+        key: ${{ steps.cache-keys.outputs.toolchain_key }}
 
-    - name: Verify restored toolchain cache
+    - name: Restore build stamps and verify toolchain cache
       id: verify-toolchain
       if: env.CACHE_ENABLED == 'true'
       run: |
-        set -e
-        if [ -d /workdir/openwrt/staging_dir/host/bin ] && ls -d /workdir/openwrt/staging_dir/toolchain-*/bin >/dev/null 2>&1; then
+        set -uo pipefail
+        cd /workdir/openwrt
+        STAMPS=/workdir/openwrt/.toolchain-stamps
+        ok=true
+
+        # 1) staging 目录与关键 stamp 校验
+        [ -d staging_dir/host/bin ] || ok=false
+        [ -x staging_dir/host/bin/ccache ] || ok=false
+        ls staging_dir/host/stamp/.tools_compile* >/dev/null 2>&1 || ok=false
+        ls staging_dir/toolchain-*/stamp/.binutils_installed >/dev/null 2>&1 || ok=false
+        ls staging_dir/toolchain-*/stamp/.gcc_*_installed >/dev/null 2>&1 || ok=false
+        [ -n "$(find staging_dir/toolchain-* -maxdepth 3 \( -name 'libc.so' -o -name 'libc.a' \) -print -quit 2>/dev/null)" ] || ok=false
+        [ -n "$(find staging_dir/toolchain-* -maxdepth 4 -path '*/include/stdio.h' -print -quit 2>/dev/null)" ] || ok=false
+
+        # 2) 工具链必须可执行（缓存损坏/宿主不兼容时直接丢弃）
+        tcbin=$(ls -d staging_dir/toolchain-*/bin 2>/dev/null | head -n1 || true)
+        if [ -n "${tcbin:-}" ]; then
+          gcc_bin=$(ls "$tcbin"/*-gcc 2>/dev/null | head -n1 || true)
+          ld_bin=$(ls "$tcbin"/*-ld 2>/dev/null | head -n1 || true)
+          if [ -n "${gcc_bin:-}" ] && [ -x "$gcc_bin" ]; then "$gcc_bin" --version >/dev/null 2>&1 || ok=false; else ok=false; fi
+          if [ -n "${ld_bin:-}" ] && [ -x "$ld_bin" ]; then "$ld_bin" --version >/dev/null 2>&1 || ok=false; else ok=false; fi
+        else
+          ok=false
+        fi
+
+        # 3) build_dir stamp 包校验
+        [ -d "$STAMPS" ] || ok=false
+        if [ -d "$STAMPS" ]; then
+          ls "$STAMPS"/build_dir/host/*/.built >/dev/null 2>&1 || ok=false
+          ls "$STAMPS"/build_dir/toolchain-*/*/.built >/dev/null 2>&1 || ok=false
+        fi
+
+        # 4) 校验通过才恢复 stamp，使 make 真正跳过 tools/toolchain 重编
+        if [ "$ok" = "true" ]; then
+          cp -a "$STAMPS"/. /workdir/openwrt/ || ok=false
+        fi
+
+        if [ "$ok" = "true" ]; then
+          rm -rf "$STAMPS"
           echo "toolchain_valid=true" >> "$GITHUB_OUTPUT"
-          echo "✅ 工具链缓存目录校验通过"
+          echo "✅ 工具链缓存校验通过：已恢复 build_dir stamp，跳过 tools/toolchain 重编"
         else
           echo "toolchain_valid=false" >> "$GITHUB_OUTPUT"
-          echo "⚠️ 未命中或工具链缓存目录不完整，清理残留并按冷工具链构建"
-          rm -rf /workdir/openwrt/staging_dir/host /workdir/openwrt/staging_dir/hostpkg /workdir/openwrt/staging_dir/toolchain-*
+          echo "⚠️ 工具链缓存未命中或校验失败：清理 staging/build 残留，改为冷编译 tools/toolchain"
+          rm -rf staging_dir/host staging_dir/hostpkg staging_dir/toolchain-* \
+                 build_dir/host build_dir/toolchain-* "$STAMPS"
         fi
 
     - name: Restore ccache
@@ -209,23 +341,30 @@ jobs:
       uses: actions/cache/restore@v5
       with:
         path: /workdir/openwrt/.ccache
-        key: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-${{ steps.host-fingerprint.outputs.value }}-${{ github.run_id }}
+        key: ${{ steps.cache-keys.outputs.ccache_key }}
         restore-keys: |
-          ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}-ccache-${{ steps.host-fingerprint.outputs.value }}-
+          ${{ steps.cache-keys.outputs.ccache_prefix }}
 
     - name: Verify restored ccache
       id: verify-ccache
       if: env.CACHE_ENABLED == 'true'
       run: |
         set -e
-        if [ -d "$CCACHE_DIR" ] && ccache -s >/dev/null 2>&1; then
-          echo "ccache_valid=true" >> "$GITHUB_OUTPUT"
-          echo "✅ ccache 目录校验通过"
+        mkdir -p "$CCACHE_DIR"
+        echo "ccache_valid=true" >> "$GITHUB_OUTPUT"
+        echo "✅ ccache 目录就绪（ccache 自身会校验编译器/输入哈希，损坏条目自动忽略）"
+
+    - name: Show ccache configuration
+      if: env.CACHE_ENABLED == 'true'
+      run: |
+        CCACHE_BIN=/workdir/openwrt/staging_dir/host/bin/ccache
+        if [ -x "$CCACHE_BIN" ]; then
+          "$CCACHE_BIN" -z || true
+          echo "===== ccache before compile ====="
+          "$CCACHE_BIN" -p 2>/dev/null | head -n 40 || true
+          "$CCACHE_BIN" -s || true
         else
-          echo "ccache_valid=false" >> "$GITHUB_OUTPUT"
-          echo "⚠️ ccache 目录异常，重建干净缓存目录"
-          rm -rf "$CCACHE_DIR"
-          mkdir -p "$CCACHE_DIR"
+          echo "OpenWrt ccache 尚未构建（冷编译工具链时会在 tools 阶段构建），环境变量配置在编译期间自动生效。"
         fi
 
     - name: SSH connection to Actions
@@ -243,31 +382,112 @@ jobs:
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
 
+    - name: Prebuild toolchain for cache
+      id: prebuild-toolchain
+      if: env.CACHE_ENABLED == 'true' && steps.verify-toolchain.outputs.toolchain_valid != 'true'
+      run: |
+        cd openwrt
+        echo "▶ 未命中工具链缓存，先构建 tools + toolchain 并尽早保存缓存"
+        make -j$(nproc) toolchain/install || make -j1 V=s toolchain/install
+
+    - name: Pack toolchain build stamps
+      if: env.CACHE_ENABLED == 'true' && steps.prebuild-toolchain.outcome == 'success'
+      run: |
+        set -euo pipefail
+        cd /workdir/openwrt
+
+        # 补写工具链顶层 compile stamp：make toolchain/install 不经过 stampfile 规则，
+        # 不补写的话下次命中缓存时 world 会再进入一次 toolchain/compile 子目录循环
+        for d in staging_dir/toolchain-*/stamp; do
+          if [ -d "$d" ]; then touch "$d/.toolchain_compile"; fi
+        done
+
+        rm -rf .toolchain-stamps
+        mkdir -p .toolchain-stamps
+        srcs=()
+        if [ -d build_dir/host ]; then srcs+=(build_dir/host); fi
+        for d in build_dir/toolchain-*; do
+          if [ -d "$d" ]; then srcs+=("$d"); fi
+        done
+        if [ "${#srcs[@]}" -eq 0 ]; then
+          echo "未找到 build_dir/host 或 build_dir/toolchain-* 目录"
+          exit 1
+        fi
+        # 收集各构建目录的 stamp 标记文件（显式文件名；maxdepth 3 覆盖 tools/zip 这类嵌套构建目录）
+        find "${srcs[@]}" -mindepth 2 -maxdepth 3 -type f \
+          \( -name '.prepared*' -o -name '.configured' -o -name '.built' \) -print0 |
+          xargs -0 -r cp --parents -t .toolchain-stamps/
+        stamp_count=$(find .toolchain-stamps -type f | wc -l)
+        echo "已收集 stamp 文件数量：${stamp_count}"
+        if [ "$stamp_count" -eq 0 ]; then
+          echo "未收集到任何 stamp 文件，终止缓存保存流程"
+          exit 1
+        fi
+
+    - name: Clean outdated toolchain caches
+      if: env.CACHE_ENABLED == 'true' && steps.prebuild-toolchain.outcome == 'success'
+      continue-on-error: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        CACHE_PREFIX: ${{ steps.cache-keys.outputs.toolchain_prefix }}
+      run: |
+        set -euo pipefail
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        page=1
+        while :; do
+          response="$(curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&page=$page")"
+          printf '%s' "$response" | jq -c '.actions_caches[]? | {id, key}' >> "$tmp"
+          count="$(printf '%s' "$response" | jq '.actions_caches | length')"
+          [ "$count" -lt 100 ] && break
+          page=$((page + 1))
+        done
+        if [ ! -s "$tmp" ]; then echo "无可清理缓存"; exit 0; fi
+        jq -s -r --arg p "$CACHE_PREFIX" \
+          '[.[] | select(.key | startswith($p)) | .id] | .[]' "$tmp" |
+        while IFS= read -r id; do
+          [ -n "$id" ] || continue
+          echo "删除旧工具链缓存 id=$id"
+          curl -fsS -X DELETE \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
+        done
+
+    - name: Save toolchain and host tools cache
+      id: save-toolchain
+      # 注意：必须在业务包编译之前保存，避免各包 host 构建产物（如 25.12 的 apk）混入工具链缓存
+      if: success() && env.CACHE_ENABLED == 'true' && steps.prebuild-toolchain.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        path: |
+          /workdir/openwrt/staging_dir/host
+          /workdir/openwrt/staging_dir/toolchain-*
+          /workdir/openwrt/.toolchain-stamps
+        key: ${{ steps.cache-keys.outputs.toolchain_key }}
+
     - name: Compile the firmware
       id: compile
       env:
         EXTRA_CFLAGS: "-Wno-error=maybe-uninitialized"
       run: |
         cd openwrt
-        if [ "$CACHE_ENABLED" = "true" ]; then
-          ccache -M 3G
-          ccache -o compression=true
-          ccache -o compression_level=1
-          ccache -o compiler_check=content
-          ccache -o sloppiness=file_stat_matches,include_file_ctime,include_file_mtime,time_macros,pch_defines
-          ccache -z
+        CCACHE_BIN=/workdir/openwrt/staging_dir/host/bin/ccache
+        if [ "$CACHE_ENABLED" = "true" ] && [ -x "$CCACHE_BIN" ]; then
           echo "===== ccache before compile ====="
-          ccache -s || true
-        else
-          echo "缓存已关闭：本次不恢复或保存缓存。"
+          "$CCACHE_BIN" -s || true
         fi
 
         echo -e "$(nproc) thread compile"
         make -j$(nproc) || make -j1 || make -j1 V=s
 
-        if [ "$CACHE_ENABLED" = "true" ]; then
+        if [ "$CACHE_ENABLED" = "true" ] && [ -x "$CCACHE_BIN" ]; then
           echo "===== ccache after compile ====="
-          ccache -s || true
+          "$CCACHE_BIN" -s || true
         fi
 
         echo "status=success" >> "$GITHUB_OUTPUT"
@@ -275,17 +495,38 @@ jobs:
         [ -s DEVICE_NAME ] && echo "DEVICE_NAME=_$(cat DEVICE_NAME)" >> "$GITHUB_ENV"
         echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> "$GITHUB_ENV"
 
-    - name: Save toolchain and host tools cache
-      id: save-toolchain
+    - name: Clean outdated ccache caches
       if: success() && env.CACHE_ENABLED == 'true'
       continue-on-error: true
-      uses: actions/cache/save@v5
-      with:
-        path: |
-          /workdir/openwrt/staging_dir/host
-          /workdir/openwrt/staging_dir/hostpkg
-          /workdir/openwrt/staging_dir/toolchain-*
-        key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        CACHE_PREFIX: ${{ steps.cache-keys.outputs.ccache_cleanup_prefix }}
+      run: |
+        set -euo pipefail
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        page=1
+        while :; do
+          response="$(curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&page=$page")"
+          printf '%s' "$response" | jq -c '.actions_caches[]? | {id, key}' >> "$tmp"
+          count="$(printf '%s' "$response" | jq '.actions_caches | length')"
+          [ "$count" -lt 100 ] && break
+          page=$((page + 1))
+        done
+        if [ ! -s "$tmp" ]; then echo "无可清理缓存"; exit 0; fi
+        jq -s -r --arg p "$CACHE_PREFIX" \
+          '[.[] | select(.key | startswith($p)) | .id] | .[]' "$tmp" |
+        while IFS= read -r id; do
+          [ -n "$id" ] || continue
+          echo "删除旧 ccache 缓存 id=$id"
+          curl -fsS -X DELETE \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
+        done
 
     - name: Save ccache
       id: save-ccache
@@ -294,7 +535,7 @@ jobs:
       uses: actions/cache/save@v5
       with:
         path: /workdir/openwrt/.ccache
-        key: ${{ steps.cache-ccache.outputs.cache-primary-key }}
+        key: ${{ steps.cache-keys.outputs.ccache_key }}
 
     - name: Check space usage
       if: (!cancelled())
@@ -368,83 +609,6 @@ jobs:
         tag_name: ${{ steps.tag.outputs.release_tag }}
         body_path: release.txt
         files: ${{ env.FIRMWARE }}/*
-
-    - name: Keep only the latest cache for each category
-      # 仅在整条工作流成功、启用了缓存，且两个缓存保存步骤均未失败时才执行清理，防止失败时误删可用缓存
-      if: >
-        success() &&
-        env.CACHE_ENABLED == 'true' &&
-        steps.save-toolchain.outcome != 'failure' &&
-        steps.save-ccache.outcome != 'failure'
-      # 清理失败（如 API 限流）不影响整体构建状态
-      continue-on-error: true
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # 当前工作流及架构的统一缓存前缀，用于隔离不同分支/版本的缓存
-        CACHE_PREFIX: ${{ env.CACHE_NAMESPACE }}-${{ env.REPO_BRANCH }}-${{ runner.arch }}
-        # 记录本次构建生成或命中的主缓存键，清理时强制跳过以避免误删
-        KEEP_TOOLCHAIN_KEY: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
-        KEEP_CCACHE_KEY: ${{ steps.cache-ccache.outputs.cache-primary-key }}
-      run: |
-        # 严格模式：遇错退出、未定义变量报错、管道任一环节失败即整体失败
-        set -euo pipefail
-        # 创建临时文件存放所有缓存的元数据，并注册退出清理钩子防止残留
-        tmp="$(mktemp)"
-        trap 'rm -f "$tmp"' EXIT
-        page=1
-
-        # 分页拉取仓库内所有 GitHub Actions 缓存记录（每页上限 100 条）
-        while true; do
-          response="$(curl -fsSL \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&page=$page")"
-          # 仅提取 id、key、created_at 三个关键字段逐行追加到临时文件
-          printf '%s' "$response" | jq -c '.actions_caches[]? | {id, key, created_at}' >> "$tmp"
-          count="$(printf '%s' "$response" | jq '.actions_caches | length')"
-          # 返回条目不足 100 条说明已到最后一页，结束分页循环
-          [ "$count" -lt 100 ] && break
-          page=$((page + 1))
-        done
-
-        # 封装按分类清理旧缓存的函数
-        # 参数说明：$1=缓存分类名，$2=必须保留的主缓存键，$3=额外保留的历史缓存份数(末尾KEEP KEY设定1 = 当前1份+历史最新1份= 2 份)
-        delete_old_caches() {
-          local category="$1"
-          local keep_key="$2"
-          local keep_count="${3:-1}"
-          local prefix="${CACHE_PREFIX}-${category}-"
-          local ids
-
-          ids="$(jq -s -r \
-            --arg prefix "$prefix" \
-            --arg keep_key "$keep_key" \
-            --argjson keep_count "$keep_count" '
-              [.[] | select(.key | startswith($prefix))]
-              | sort_by(.created_at)
-              | reverse
-              | map(select(.key != $keep_key))
-              | .[$keep_count:]
-              | .[].id
-            ' "$tmp")"
-
-          if [ -z "$ids" ]; then
-            echo "[${category}] No old caches to delete."
-            return 0
-          fi
-
-          while IFS= read -r cache_id; do
-            [ -n "$cache_id" ] || continue
-            echo "[${category}] Deleting old cache id: $cache_id"
-            curl -fsS -X DELETE \
-              -H "Authorization: Bearer $GITHUB_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches/$cache_id" || true
-          done <<< "$ids"
-        }
-
-        delete_old_caches "toolchain" "$KEEP_TOOLCHAIN_KEY" 1
-        delete_old_caches "ccache" "$KEEP_CCACHE_KEY" 1
 
     - name: Delete releases and workflows runs
       uses: ophub/delete-releases-workflows@main
