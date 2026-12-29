@@ -1,0 +1,218 @@
+name: Test Firmware Info README (No Compile)
+
+# 测试工作流：只验证 Information.sh -> release.txt -> README.md 的信息输出与样式，
+# 不下载/编译任何插件、内核或工具链。
+on:
+  workflow_dispatch:
+    inputs:
+      push_readme:
+        description: '是否把生成的 README.md 提交推送回仓库（默认 false，仅上传 artifact 预览）'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  REPO_URL: https://github.com/immortalwrt/immortalwrt.git
+  REPO_BRANCH: master
+  TZ: Asia/Shanghai
+  # 测试工作流不运行 feeds/编译，这里用示例值模拟 PKG_Version_Get.sh 生成的版本变量
+  adguardhome: 1.0.3-1
+  mosdns: 5.3.4-15
+  smartdns: 1.2026.48.5.20-1
+  passwall: 26.12.26-1
+  passwall2: 26.12.1-1
+  nikki: 1.27.0
+  lucky: 3.5.0-1
+  bandix: 0.12.12-5
+  rtp2httpd: 3.18.1-1
+  zerotier: 1.16.2-2
+  watchcat: 1-26
+  vnt: 1.2.16-1
+  xfrpc: 5.11.1004-1
+  openclash: 0.48.002
+  fchomo: 1.19.36-1
+  wireguard: 1.0.20260223-5
+
+jobs:
+  test-readme-info:
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Checkout
+      uses: actions/checkout@main
+      with:
+        fetch-depth: 0
+
+    - name: Prepare minimal OpenWrt metadata
+      run: |
+        set -euo pipefail
+        # 只稀疏拉取读取内核版本所需的目录，不下载/编译任何软件包
+        if ! git clone --depth=1 --filter=blob:none --sparse -b "$REPO_BRANCH" "$REPO_URL" openwrt; then
+          rm -rf openwrt
+          git clone --depth=1 -b "$REPO_BRANCH" "$REPO_URL" openwrt
+        else
+          (
+            cd openwrt
+            git sparse-checkout set target/linux/x86 target/linux/generic
+          )
+        fi
+
+        cp ImmortalWRT/immortalwrt-25.12.config openwrt/.config
+        # 补上 DIY2 实际追加的插件配置，模拟 25.12 编译配置
+        cat >> openwrt/.config <<'EOF'
+
+CONFIG_PACKAGE_luci-app-nikki=y
+CONFIG_PACKAGE_luci-app-bandix=y
+CONFIG_PACKAGE_luci-app-lucky=y
+CONFIG_PACKAGE_luci-app-rtp2httpd=y
+EOF
+
+        echo "KERNEL_PATCHVER=$(grep -m1 '^KERNEL_PATCHVER' openwrt/target/linux/x86/Makefile)"
+        ls -l openwrt/target/linux/x86/Makefile openwrt/target/linux/generic/kernel-*
+
+    - name: Run Information.sh
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE"
+        : > release.txt
+        bash "$GITHUB_WORKSPACE/scripts/Information.sh"
+        echo "===== release.txt (generated) ====="
+        cat release.txt
+
+    - name: Update README.md with firmware info
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE"
+        python3 - <<'PY'
+        import os, re, pathlib, datetime
+
+        raw = pathlib.Path("release.txt").read_text(encoding="utf-8").strip()
+        lines = [l.strip() for l in raw.splitlines() if l.strip()]
+
+        firmware = ""
+        meta = []
+        links = []
+        plugins = []
+        in_plugins = False
+
+        for line in lines:
+            if line and set(line) <= {"-"}:
+                in_plugins = True
+                continue
+            if line.startswith("🔗"):
+                links.append(line)
+                continue
+            if not in_plugins:
+                if line.startswith("Branch:"):
+                    meta.append(("分支", line.split(":", 1)[1].strip()))
+                elif re.match(r"^(内核版本|管理地址|默认密码|插件清单)[：:]", line):
+                    k, v = re.split(r"[：:]", line, maxsplit=1)
+                    meta.append((k.strip(), v.strip()))
+                elif not firmware:
+                    firmware = line
+                else:
+                    meta.append(("信息", line))
+            else:
+                m = re.match(r"^(.*?)[:：]\s*(.*)$", line)
+                if m:
+                    plugins.append((m.group(1).strip().replace(" Version", ""), m.group(2).strip()))
+                else:
+                    plugins.append((line, ""))
+
+        now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S (UTC+8)")
+        wf_name = os.environ.get("GITHUB_WORKFLOW", "ImmortalWrt Build")
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+        repo = os.environ.get("GITHUB_REPOSITORY", "")
+        run_id = os.environ.get("GITHUB_RUN_ID", "")
+        run_url = f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else ""
+
+        md = [
+            "<!-- FIRMWARE-INFO:START -->",
+            "## 🚀 最新固件版本信息",
+            "",
+        ]
+        head = f"> 最近更新：{now} · 工作流：`{wf_name}`"
+        if run_url:
+            head += f" · [查看构建日志]({run_url})"
+        md += [head, ""]
+
+        if firmware:
+            md += [f"**固件：** `{firmware}`", ""]
+
+        if meta:
+            md += ["| 项目 | 内容 |", "|---|---|"]
+            for k, v in meta:
+                md.append(f"| {k} | {str(v).replace('|', chr(92) + '|')} |")
+            md.append("")
+
+        if links:
+            md += ["**下载地址**", ""] + [f"- {x}" for x in links] + [""]
+
+        if plugins:
+            md += [
+                "<details open>",
+                f"<summary><b>插件版本（{len(plugins)} 项）</b></summary>",
+                "",
+            ]
+            for name, value in plugins:
+                md.append(f"- **{name}**：{value}" if value else f"- **{name}**")
+            md += ["", "</details>", ""]
+
+        md.append("<!-- FIRMWARE-INFO:END -->")
+        section = "\n".join(md) + "\n"
+
+        readme = pathlib.Path("README.md")
+        text = readme.read_text(encoding="utf-8") if readme.exists() else "# X86_64-Actions\n"
+        pattern = re.compile(r"<!-- FIRMWARE-INFO:START -->.*?<!-- FIRMWARE-INFO:END -->\n?", re.S)
+        if pattern.search(text):
+            text = pattern.sub(section, text)
+        else:
+            if text and not text.endswith("\n"):
+                text += "\n"
+            text += "\n" + section
+        readme.write_text(text, encoding="utf-8")
+        PY
+
+        echo "===== README.md diff ====="
+        git diff -- README.md || true
+
+    - name: Upload preview artifact
+      uses: actions/upload-artifact@main
+      with:
+        name: readme-firmware-info-preview
+        path: |
+          README.md
+          release.txt
+
+    - name: Commit and push README (optional)
+      if: github.event_name == 'workflow_dispatch' && inputs.push_readme == true
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE"
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add README.md
+        if git diff --cached --quiet; then
+          echo "README.md 无变化，跳过提交"
+          exit 0
+        fi
+        git commit -m "docs: test update firmware info in README.md [skip ci]"
+        TARGET_BRANCH="${GITHUB_REF_NAME:-main}"
+        for i in 1 2 3; do
+          git fetch origin "$TARGET_BRANCH" || true
+          git rebase "origin/$TARGET_BRANCH" || { git rebase --abort || true; sleep 5; continue; }
+          if git push origin "HEAD:$TARGET_BRANCH"; then
+            echo "✅ README.md 已推送"
+            exit 0
+          fi
+          echo "第 $i 次推送失败，10 秒后重试"
+          sleep 10
+        done
+        echo "❌ README.md 推送失败"
+        exit 1
