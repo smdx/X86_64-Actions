@@ -1,12 +1,10 @@
 name: Test Firmware Info README (No Compile)
 
-# 测试工作流：只验证 Information.sh -> release.txt -> README.md 的信息输出与样式，
-# 不下载/编译任何插件、内核或工具链。
 on:
   workflow_dispatch:
     inputs:
       push_readme:
-        description: '是否把生成的 README.md 提交推送回仓库（默认 false，仅上传 artifact 预览）'
+        description: '是否把生成的 README.md 提交推送回仓库（默认仅上传 artifact 预览）'
         required: false
         type: boolean
         default: false
@@ -22,7 +20,6 @@ env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
   REPO_BRANCH: master
   TZ: Asia/Shanghai
-  # 测试工作流不运行 feeds/编译，这里用示例值模拟 PKG_Version_Get.sh 生成的版本变量
   adguardhome: 1.0.3-1
   mosdns: 5.3.4-15
   smartdns: 1.2026.48.5.20-1
@@ -52,7 +49,6 @@ jobs:
     - name: Prepare minimal OpenWrt metadata
       run: |
         set -euo pipefail
-        # 只稀疏拉取读取内核版本所需的目录，不下载/编译任何软件包
         if ! git clone --depth=1 --filter=blob:none --sparse -b "$REPO_BRANCH" "$REPO_URL" openwrt; then
           rm -rf openwrt
           git clone --depth=1 -b "$REPO_BRANCH" "$REPO_URL" openwrt
@@ -64,14 +60,7 @@ jobs:
         fi
 
         cp ImmortalWRT/immortalwrt-25.12.config openwrt/.config
-        # 补上 DIY2 实际追加的插件配置，模拟 25.12 编译配置
-        cat >> openwrt/.config <<'EOF'
-
-CONFIG_PACKAGE_luci-app-nikki=y
-CONFIG_PACKAGE_luci-app-bandix=y
-CONFIG_PACKAGE_luci-app-lucky=y
-CONFIG_PACKAGE_luci-app-rtp2httpd=y
-EOF
+        printf '\nCONFIG_PACKAGE_luci-app-nikki=y\nCONFIG_PACKAGE_luci-app-bandix=y\nCONFIG_PACKAGE_luci-app-lucky=y\nCONFIG_PACKAGE_luci-app-rtp2httpd=y\n' >> openwrt/.config
 
         echo "KERNEL_PATCHVER=$(grep -m1 '^KERNEL_PATCHVER' openwrt/target/linux/x86/Makefile)"
         ls -l openwrt/target/linux/x86/Makefile openwrt/target/linux/generic/kernel-*
