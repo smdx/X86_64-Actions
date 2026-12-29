@@ -547,6 +547,7 @@ jobs:
       with:
         name: OpenWrt_bin${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
         path: openwrt/bin
+        retention-days: 15
 
     - name: Organize files
       id: organize
@@ -561,6 +562,7 @@ jobs:
         find -name "*rootfs.img.gz*" | xargs -i rm -f {}
         find -name "*x86_64.tar.zst*" | xargs -i rm -f {}
         find -name "*targz-rootfs.tar.gz*" | xargs -i rm -f {}
+        ls -lh "$PWD"
         echo "FIRMWARE=$PWD" >> "$GITHUB_ENV"
         echo "status=success" >> "$GITHUB_OUTPUT"
 
@@ -570,6 +572,7 @@ jobs:
       with:
         name: OpenWrt_firmware${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
         path: ${{ env.FIRMWARE }}
+        retention-days: 15
 
     - name: Upload firmware to cowtransfer
       id: cowtransfer
@@ -589,26 +592,45 @@ jobs:
         echo "::warning file=wetransfer.com::$(cat wetransfer.log | grep https)"
         echo "url=$(cat wetransfer.log | grep https | cut -f3 -d" ")" >> "$GITHUB_OUTPUT"
 
-    - name: Generate release tag
+    - name: Create or update release
       id: tag
-      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+      if: success() && env.UPLOAD_RELEASE == 'true' && !cancelled()
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        echo "release_tag=$(date +"%Y.%m.%d-%H%M")-ImmortalWrt-24-DPDK" >> "$GITHUB_OUTPUT"
-        touch release.txt
+        cd "$GITHUB_WORKSPACE"
+        TAG="$(date +"%Y.%m.%d-%H%M")-ImmortalWrt-24-DPDK"
+        echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+        # 原 touch release.txt 改为清空写入
+        : > release.txt
         [ "$UPLOAD_COWTRANSFER" = true ] && echo "🔗 [Cowtransfer](${{ steps.cowtransfer.outputs.url }})" >> release.txt
         [ "$UPLOAD_WETRANSFER" = true ] && echo "🔗 [WeTransfer](${{ steps.wetransfer.outputs.url }})" >> release.txt
         "$GITHUB_WORKSPACE/scripts/Information.sh"
-        echo "status=success" >> "$GITHUB_OUTPUT"
+        if gh release view "$TAG" >/dev/null 2>&1; then
+          gh release edit "$TAG" --title "$TAG" --notes-file release.txt
+        else
+          gh release create "$TAG" --title "$TAG" --notes-file release.txt
+        fi
 
     - name: Upload firmware to release
-      uses: softprops/action-gh-release@v3.0.2
-      if: steps.tag.outputs.status == 'success' && !cancelled()
+      if: success() && steps.tag.outputs.release_tag != '' && !cancelled()
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: ${{ steps.tag.outputs.release_tag }}
-        body_path: release.txt
-        files: ${{ env.FIRMWARE }}/*
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        TAG="${{ steps.tag.outputs.release_tag }}"
+        for f in \
+          "$FIRMWARE/immortalwrt-x86-64-generic-squashfs-combined-efi.img.gz" \
+          "$FIRMWARE/immortalwrt-x86-64-generic-rootfs.tar.gz" \
+          "$FIRMWARE/sha256sums"; do
+          echo "Uploading $(basename "$f") ..."
+          ok=0
+          for i in 1 2 3; do
+            if gh release upload "$TAG" "$f" --clobber; then ok=1; break; fi
+            echo "第 $i 次上传失败，10 秒后重试：$f"
+            sleep 10
+          done
+          [ "$ok" = 1 ] || { echo "上传失败：$f"; exit 1; }
+        done
 
     - name: Delete releases and workflows runs
       uses: ophub/delete-releases-workflows@main
