@@ -1,0 +1,6 @@
+# 默认所有文本文件在检出和提交时均使用 LF 换行符
+* text=auto eol=lf
+
+# 针对 Windows 批处理等必须使用 CRLF 的文件单独指定（可选）
+*.bat text eol=crlf
+*.cmd text eol=crlf
