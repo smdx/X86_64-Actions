@@ -157,7 +157,7 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         chmod +x "${GITHUB_WORKSPACE}"/scripts/*.sh
-        "${GITHUB_WORKSPACE}/scripts/Preset-Nikki-GeoX.sh"
+        "${GITHUB_WORKSPACE}/scripts/Preset-PreDownload.sh"
         "${GITHUB_WORKSPACE}/scripts/preset-adguard-core.sh"
         echo "AdGuardHome、Nikki 插件核心、GeoX下载完成"
 
@@ -173,13 +173,29 @@ jobs:
         chmod +x "$GITHUB_WORKSPACE"/scripts/*.sh
         chmod +x "$DIY_P2_SH"
         cd openwrt
-        chmod -R 755 files
-        chmod 600 files/etc/config/ttyd
-        chmod -R 700 files/etc/AdGuardHome
-        chmod -R 644 files/etc/nikki/run/*.{dat,mmdb}
+        if [ -d files ]; then
+          # 目录 755、普通文件默认 644
+          find files -type d -exec chmod 755 {} +
+          find files -type f -exec chmod 644 {} +
+          # 只给真正需要执行的入口加 x（同时覆盖 ImmortalWRT 与 Lean 的 files 结构）
+          find files -type f \( \
+              -path 'files/etc/init.d/*' -o \
+              -path 'files/etc/uci-defaults/*' -o \
+              -path 'files/etc/hotplug.d/*/*' -o \
+              -path 'files/etc/rc.local' -o \
+              -path 'files/lib/preinit/*' -o \
+              -path 'files/sbin/*' -o \
+              -path 'files/usr/bin/*' -o \
+              -path 'files/usr/sbin/*' -o \
+              -path 'files/usr/libexec/*' \
+            \) -exec chmod 755 {} +
+          # 统一出口：应用 TARGET_LIST（下载文件）与 PERM_ONLY_LIST（ttyd 等自带文件）的单独权限
+          TARGET_FILES="$PWD/files" "$GITHUB_WORKSPACE"/scripts/Preset-PreDownload.sh --chmod-only
+          # 自检关键可执行文件
+          [ -x files/usr/bin/AdGuardHome ] || { echo "错误：AdGuardHome 缺少执行权限"; exit 1; }
+        fi
         patch -p1 < "${GITHUB_WORKSPACE}/patches/sysctl.patch"
         "$GITHUB_WORKSPACE/$DIY_P2_SH"
-        "$GITHUB_WORKSPACE/scripts/custom.sh"
         "$GITHUB_WORKSPACE/scripts/PKG_Version_Get.sh"
 
     - name: Normalize source timestamps
@@ -601,18 +617,25 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         cd "$GITHUB_WORKSPACE"
-        TAG="$(date +"%Y.%m.%d-%H%M")-ImmortalWrt-24-DPDK"
+        TAG="$(date +"%Y.%m.%d-%H%M")-ImmortalWrt-25"
         echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
         # 原 touch release.txt 改为清空写入
         : > release.txt
         [ "$UPLOAD_COWTRANSFER" = true ] && echo "🔗 [Cowtransfer](${{ steps.cowtransfer.outputs.url }})" >> release.txt
         [ "$UPLOAD_WETRANSFER" = true ] && echo "🔗 [WeTransfer](${{ steps.wetransfer.outputs.url }})" >> release.txt
         "$GITHUB_WORKSPACE/scripts/Information.sh"
-        if gh release view "$TAG" >/dev/null 2>&1; then
-          gh release edit "$TAG" --title "$TAG" --notes-file release.txt
-        else
-          gh release create "$TAG" --title "$TAG" --notes-file release.txt
-        fi
+
+        ok=0
+        for i in 1 2 3 4 5; do
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if gh release edit "$TAG" --title "$TAG" --notes-file release.txt; then ok=1; break; fi
+          else
+            if gh release create "$TAG" --title "$TAG" --notes-file release.txt; then ok=1; break; fi
+          fi
+          echo "创建/更新 release 第 $i 次失败，10 秒后重试..."
+          sleep 10
+        done
+        [ "$ok" = 1 ] || { echo "错误：创建或更新 release 失败"; exit 1; }
 
     - name: Upload firmware to release
       if: success() && steps.tag.outputs.release_tag != '' && !cancelled()

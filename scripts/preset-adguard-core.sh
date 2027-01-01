@@ -75,7 +75,7 @@ chmod +x "${TARGET_FILE}"
 if [ -x "${TARGET_FILE}" ]; then
   echo "✓ AdGuardHome 已成功放入 ${TARGET_FILE}"
   ls -lh "${TARGET_FILE}"
-  file_size=$(stat -f%z "${TARGET_FILE}" 2>/dev/null || stat -c%s "${TARGET_FILE}" 2>/dev/null || echo 'unknown')
+  file_size=$(stat -c%s "${TARGET_FILE}" 2>/dev/null || stat -f%z "${TARGET_FILE}" 2>/dev/null || echo 'unknown')
   echo "文件大小: ${file_size}"
 else
   echo "错误：文件验证失败（文件不存在或不可执行）"
